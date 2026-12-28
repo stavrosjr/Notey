@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "1027478711630-6sg0ipvcjg3ghrs5sd2368tivg934g7s.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.notey",
+            "certificate_hash": "9d117006fe37579dd84dbc323c561256d0eeba71"
+          }
+        },
+        {
           "client_id": "1027478711630-53690ro8skujtjvnb6mcnsofbjdljtc7.apps.googleusercontent.com",
           "client_type": 3
         }
