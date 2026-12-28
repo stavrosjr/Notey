@@ -26,13 +26,25 @@ const typedFirebaseConfig = firebaseConfig as typeof firebaseConfig & {
   firestoreDatabaseId?: string;
 };
 
-export const NOTEY_PROJECT_ID: string = typedFirebaseConfig.projectId;
+const env = import.meta.env;
+const resolvedFirebaseConfig = {
+  ...typedFirebaseConfig,
+  apiKey: env.VITE_FIREBASE_API_KEY?.trim() || typedFirebaseConfig.apiKey,
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || typedFirebaseConfig.authDomain,
+  projectId: env.VITE_FIREBASE_PROJECT_ID?.trim() || typedFirebaseConfig.projectId,
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || typedFirebaseConfig.storageBucket,
+  messagingSenderId:
+    env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || typedFirebaseConfig.messagingSenderId,
+  appId: env.VITE_FIREBASE_APP_ID?.trim() || typedFirebaseConfig.appId,
+};
+
+export const NOTEY_PROJECT_ID: string = resolvedFirebaseConfig.projectId;
 export const NOTEY_FIRESTORE_DB_ID: string =
-  (import.meta.env.VITE_NOTEY_FIRESTORE_DB_ID as string | undefined)?.trim() ||
+  env.VITE_NOTEY_FIRESTORE_DB_ID?.trim() ||
   typedFirebaseConfig.firestoreDatabaseId ||
   'notey-vault';
 
-const app = initializeApp(firebaseConfig);
+const app = initializeApp(resolvedFirebaseConfig);
 
 export const db = initializeFirestore(
   app,
