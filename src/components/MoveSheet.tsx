@@ -1,4 +1,4 @@
-import { BookOpen, Calendar, EyeOff, Inbox, ListChecks, Lock, Utensils, X } from 'lucide-react';
+import { EyeOff, Inbox, Lock, X } from 'lucide-react';
 import type { Notepad } from '../types/notey';
 
 interface MoveSheetProps {
@@ -14,23 +14,14 @@ interface MoveSheetProps {
   onClose: () => void;
 }
 
-function DecoyGlyph({ icon }: { icon?: string }) {
-  if (icon === 'book') return <BookOpen className="w-4 h-4 text-white" />;
-  if (icon === 'utensils') return <Utensils className="w-4 h-4 text-white" />;
-  if (icon === 'calendar') return <Calendar className="w-4 h-4 text-white" />;
-  return <ListChecks className="w-4 h-4 text-white" />;
-}
-
 export function MoveSheet({
   open,
   noteLabel,
   currentNotepadId,
   notepads,
   isPrivateRevealed,
-  hasPinConfigured,
   busy = false,
   onMove,
-  onRequestRevealPin,
   onClose,
 }: MoveSheetProps) {
   if (!open) return null;
@@ -41,14 +32,9 @@ export function MoveSheet({
   const lockedPads = notepads.filter(
     (p) => p.id !== currentNotepadId && p.privacyMode === 'locked'
   );
-  const disguisedPads = notepads.filter(
-    (p) => p.id !== currentNotepadId && p.privacyMode === 'disguised'
-  );
   const hiddenPads = notepads.filter(
     (p) => p.id !== currentNotepadId && p.privacyMode === 'hidden'
   );
-
-  const hasUnrevealedPrivate = !isPrivateRevealed && hiddenPads.length > 0;
 
   return (
     <div
@@ -118,7 +104,7 @@ export function MoveSheet({
           {lockedPads.length > 0 && (
             <div>
               <div className="px-3 pb-1 text-xs font-medium text-[#203151]/60 dark:text-[#F4F0E8]/60">
-                Locked (contents stay sealed)
+                Locked
               </div>
               <div className="divide-y divide-[#203151]/8 dark:divide-white/8">
                 {lockedPads.map((pad) => (
@@ -142,39 +128,10 @@ export function MoveSheet({
             </div>
           )}
 
-          {disguisedPads.length > 0 && (
-            <div>
-              <div className="px-3 pb-1 text-xs font-medium text-[#203151]/60 dark:text-[#F4F0E8]/60">
-                {isPrivateRevealed ? 'Disguised (revealed)' : 'Lists'}
-              </div>
-              <div className="divide-y divide-[#203151]/8 dark:divide-white/8">
-                {disguisedPads.map((pad) => (
-                  <button
-                    key={pad.id}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onMove(pad.id)}
-                    className="w-full min-h-[54px] px-3 py-2 flex items-center gap-3 rounded-xl hover:bg-[#EFE9DC]/65 dark:hover:bg-white/5 text-left transition-colors"
-                  >
-                    <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white"
-                      style={{ backgroundColor: isPrivateRevealed ? pad.color : '#4A5568' }}
-                    >
-                      <DecoyGlyph icon={pad.decoyIcon} />
-                    </span>
-                    <span className="font-medium text-sm truncate">
-                      {isPrivateRevealed ? pad.name : pad.decoyName || 'Grocery List'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
           {isPrivateRevealed && hiddenPads.length > 0 && (
             <div>
               <div className="px-3 pb-1 text-xs font-medium text-[#203151]/60 dark:text-[#F4F0E8]/60">
-                Hidden (revealed)
+                Other
               </div>
               <div className="divide-y divide-[#203151]/8 dark:divide-white/8">
                 {hiddenPads.map((pad) => (
@@ -195,18 +152,6 @@ export function MoveSheet({
                   </button>
                 ))}
               </div>
-            </div>
-          )}
-
-          {hasUnrevealedPrivate && hasPinConfigured && (
-            <div className="pt-2 px-2">
-              <button
-                type="button"
-                onClick={onRequestRevealPin}
-                className="w-full min-h-[44px] rounded-xl border border-dashed border-[#203151]/25 dark:border-white/25 text-xs font-medium text-[#203151]/75 dark:text-[#F4F0E8]/75 hover:bg-[#EFE9DC]/40 dark:hover:bg-white/5"
-              >
-                Unlock private destinations with PIN
-              </button>
             </div>
           )}
         </div>

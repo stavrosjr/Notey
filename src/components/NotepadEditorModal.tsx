@@ -1,12 +1,6 @@
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import {
-  DECOY_ICONS,
-  DEFAULT_DECOY_BODY,
-  MAX_DECOY_BODY_LEN,
-  MAX_NOTEPAD_NAME_LEN,
-  NOTEPAD_COLORS,
-} from '../lib/constants';
+import { MAX_NOTEPAD_NAME_LEN, NOTEPAD_COLORS } from '../lib/constants';
 import type { Notepad, PrivacyMode } from '../types/notey';
 
 interface NotepadEditorModalProps {
@@ -18,9 +12,6 @@ interface NotepadEditorModalProps {
     name: string;
     color: string;
     privacyMode: PrivacyMode;
-    decoyName?: string;
-    decoyIcon?: string;
-    decoyBody?: string;
   }) => void;
   onRequirePinSetup: () => void;
   onClose: () => void;
@@ -29,8 +20,7 @@ interface NotepadEditorModalProps {
 const MODE_OPTIONS: { id: PrivacyMode; label: string; desc: string }[] = [
   { id: 'standard', label: 'Standard', desc: 'Visible everywhere and searchable.' },
   { id: 'locked', label: 'Locked', desc: 'Listed by name only. PIN required to open.' },
-  { id: 'disguised', label: 'Disguised', desc: 'Shows decoy notes until long-press + PIN.' },
-  { id: 'hidden', label: 'Hidden', desc: 'Excluded from lists, search, and gallery until revealed.' },
+  { id: 'hidden', label: 'Hidden', desc: 'Excluded from lists, search, and gallery by default.' },
 ];
 
 export function NotepadEditorModal({
@@ -45,9 +35,6 @@ export function NotepadEditorModal({
   const [name, setName] = useState('');
   const [color, setColor] = useState<string>(NOTEPAD_COLORS[0]);
   const [privacyMode, setPrivacyMode] = useState<PrivacyMode>('standard');
-  const [decoyName, setDecoyName] = useState('Grocery List');
-  const [decoyIcon, setDecoyIcon] = useState('list');
-  const [decoyBody, setDecoyBody] = useState(DEFAULT_DECOY_BODY);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -56,16 +43,10 @@ export function NotepadEditorModal({
       setName(editingNotepad.name);
       setColor(editingNotepad.color);
       setPrivacyMode(editingNotepad.privacyMode);
-      setDecoyName(editingNotepad.decoyName || 'Grocery List');
-      setDecoyIcon(editingNotepad.decoyIcon || 'list');
-      setDecoyBody(editingNotepad.decoyBody || DEFAULT_DECOY_BODY);
     } else {
       setName('');
       setColor(NOTEPAD_COLORS[0]);
       setPrivacyMode('standard');
-      setDecoyName('Grocery List');
-      setDecoyIcon('list');
-      setDecoyBody(DEFAULT_DECOY_BODY);
     }
     setError(null);
   }, [open, editingNotepad]);
@@ -90,9 +71,6 @@ export function NotepadEditorModal({
       name: trimmed.slice(0, MAX_NOTEPAD_NAME_LEN),
       color,
       privacyMode: isHolding ? 'standard' : privacyMode,
-      decoyName: privacyMode === 'disguised' ? decoyName.trim().slice(0, MAX_NOTEPAD_NAME_LEN) : undefined,
-      decoyIcon: privacyMode === 'disguised' ? decoyIcon : undefined,
-      decoyBody: privacyMode === 'disguised' ? decoyBody.slice(0, MAX_DECOY_BODY_LEN) : undefined,
     });
   };
 
@@ -182,60 +160,9 @@ export function NotepadEditorModal({
               </div>
               {privacyMode !== 'standard' && !hasPinConfigured && (
                 <p className="mt-2 text-xs text-[#9E473E] dark:text-[#FFCB15]">
-                  Saving a private notepad will prompt you to create your Vault PIN first.
+                  You will be prompted to create a PIN first.
                 </p>
               )}
-            </div>
-          )}
-
-          {!isHolding && privacyMode === 'disguised' && (
-            <div className="space-y-3 rounded-2xl bg-[#EFE9DC]/55 dark:bg-[#101828]/60 p-4">
-              <div className="text-sm font-semibold">Decoy appearance</div>
-              <div>
-                <label className="block text-xs font-medium mb-1" htmlFor="decoy-name">
-                  Decoy title
-                </label>
-                <input
-                  id="decoy-name"
-                  type="text"
-                  maxLength={MAX_NOTEPAD_NAME_LEN}
-                  value={decoyName}
-                  onChange={(e) => setDecoyName(e.target.value)}
-                  className="w-full min-h-[42px] rounded-xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/15 dark:border-white/15 px-3 text-sm"
-                />
-              </div>
-              <div>
-                <span className="block text-xs font-medium mb-1.5">Decoy icon</span>
-                <div className="grid grid-cols-2 gap-2">
-                  {DECOY_ICONS.map((icon) => (
-                    <button
-                      key={icon.id}
-                      type="button"
-                      onClick={() => setDecoyIcon(icon.id)}
-                      className={`min-h-[40px] rounded-xl text-xs font-medium border px-2 ${
-                        decoyIcon === icon.id
-                          ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#101828] border-transparent'
-                          : 'border-[#203151]/15 dark:border-white/15'
-                      }`}
-                    >
-                      {icon.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1" htmlFor="decoy-body">
-                  Decoy note lines
-                </label>
-                <textarea
-                  id="decoy-body"
-                  rows={4}
-                  maxLength={MAX_DECOY_BODY_LEN}
-                  value={decoyBody}
-                  onChange={(e) => setDecoyBody(e.target.value)}
-                  className="w-full rounded-xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/15 dark:border-white/15 p-3 text-sm resize-none"
-                />
-              </div>
             </div>
           )}
 

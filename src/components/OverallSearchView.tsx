@@ -41,7 +41,7 @@ export function OverallSearchView({
               type="text"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
-              placeholder="Search Holding Area and unlocked Standard notepads…"
+              placeholder="Search notes…"
               className="flex-1 bg-transparent text-[15px] focus:outline-none"
             />
             {query && (
@@ -55,9 +55,6 @@ export function OverallSearchView({
               </button>
             )}
           </div>
-          <p className="mt-1.5 text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55">
-            Locked, Disguised, and Hidden notepads are strictly excluded from overall search.
-          </p>
         </div>
       </header>
 
@@ -67,13 +64,13 @@ export function OverallSearchView({
 
           {!loading && !query.trim() && (
             <div className="py-16 text-center text-sm text-[#203151]/65 dark:text-[#F4F0E8]/65">
-              Type a keyword, link, or filename to search unlocked notes.
+              Type a keyword, link, or filename to search.
             </div>
           )}
 
           {!loading && query.trim() && matches.length === 0 && (
             <div className="py-16 text-center text-sm text-[#203151]/65 dark:text-[#F4F0E8]/65">
-              No unlocked notes matched &ldquo;{query.trim()}&rdquo;.
+              No notes matched &ldquo;{query.trim()}&rdquo;.
             </div>
           )}
 

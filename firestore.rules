@@ -90,6 +90,7 @@ service cloud.firestore {
           'name',
           'color',
           'privacyMode',
+          'isPinned',
           'isSystemHolding',
           'decoyName',
           'decoyIcon',
@@ -108,7 +109,8 @@ service cloud.firestore {
         && data.color.size() == 7
         && data.color.matches('^#[0-9a-fA-F]{6}$')
         && data.privacyMode is string
-        && data.privacyMode in ['standard', 'locked', 'disguised', 'hidden']
+        && data.privacyMode in ['standard', 'locked', 'hidden']
+        && (!('isPinned' in data) || data.isPinned is bool)
         && data.isSystemHolding is bool
         && isValidOptionalString(data, 'decoyName', 80)
         && isValidOptionalString(data, 'decoyIcon', 32)
@@ -137,6 +139,7 @@ service cloud.firestore {
           'notepadId',
           'text',
           'links',
+          'deadLinks',
           'attachments',
           'dateKey',
           'source',
@@ -152,6 +155,11 @@ service cloud.firestore {
         && data.links is list
         && data.links.size() <= 20
         && (data.links.size() == 0 || (data.links[0] is string && data.links[0].size() <= 2048))
+        && (!('deadLinks' in data) || (
+          data.deadLinks is list
+          && data.deadLinks.size() <= 20
+          && (data.deadLinks.size() == 0 || (data.deadLinks[0] is string && data.deadLinks[0].size() <= 2048))
+        ))
         && data.attachments is list
         && data.attachments.size() <= 10
         && (data.attachments.size() == 0 || data.attachments[0] is map)
@@ -201,12 +209,16 @@ service cloud.firestore {
         && isValidNotepad(incoming(), uid)
         && incoming().ownerUid == existing().ownerUid
         && incoming().isSystemHolding == existing().isSystemHolding
+        && (!existing().isSystemHolding || incoming().privacyMode == 'standard')
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'privacyMode', 'decoyName', 'decoyIcon', 'decoyBody', 'sortOrder', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'privacyMode', 'sortOrder', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'privacyMode', 'isPinned', 'sortOrder', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['privacyMode', 'updatedAt'])
         );
       allow delete: if isVerifiedOwner(uid)
         && isValidId(padId)
@@ -232,9 +244,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['deadLinks', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'deadLinks', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['notepadId', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['attachments', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'attachments', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'deadLinks', 'attachments', 'updatedAt'])
         );
       allow delete: if isVerifiedOwner(uid)
         && isValidId(noteId)

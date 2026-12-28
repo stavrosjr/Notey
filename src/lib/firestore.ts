@@ -28,11 +28,9 @@ import type {
   VaultSettings,
 } from '../types/notey';
 import {
-  DEFAULT_DECOY_BODY,
   generateSafeId,
   HOLDING_AREA_ID,
   MAX_ATTACHMENTS_PER_NOTE,
-  MAX_DECOY_BODY_LEN,
   MAX_LINKS_PER_NOTE,
   MAX_NOTE_TEXT_LEN,
   MAX_NOTEPAD_NAME_LEN,
@@ -74,26 +72,34 @@ function mapSettings(data: Record<string, unknown>, ownerUid: string): VaultSett
   };
 }
 
-function mapNotepad(snap: QueryDocumentSnapshot | { id: string; data: () => Record<string, unknown> }): Notepad {
+function mapNotepad(snap: QueryDocumentSnapshot | { id: string; data: () => Record<string, unknown> }): {
+  notepad: Notepad;
+  wasLegacyDisguised: boolean;
+} {
   const data = snap.data();
+  const rawPrivacy = data.privacyMode;
+  const wasLegacyDisguised = rawPrivacy === 'disguised';
+  const privacyMode: PrivacyMode =
+    rawPrivacy === 'locked' || rawPrivacy === 'hidden' || wasLegacyDisguised
+      ? rawPrivacy === 'locked'
+        ? 'locked'
+        : 'hidden'
+      : 'standard';
+
   return {
-    id: snap.id,
-    ownerUid: String(data.ownerUid || ''),
-    name: String(data.name || 'Untitled'),
-    color: String(data.color || '#203151'),
-    privacyMode:
-      data.privacyMode === 'locked' ||
-      data.privacyMode === 'disguised' ||
-      data.privacyMode === 'hidden'
-        ? data.privacyMode
-        : 'standard',
-    isSystemHolding: Boolean(data.isSystemHolding),
-    decoyName: typeof data.decoyName === 'string' ? data.decoyName : undefined,
-    decoyIcon: typeof data.decoyIcon === 'string' ? data.decoyIcon : undefined,
-    decoyBody: typeof data.decoyBody === 'string' ? data.decoyBody : undefined,
-    sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 1,
-    createdAt: tsToMs(data.createdAt),
-    updatedAt: tsToMs(data.updatedAt),
+    notepad: {
+      id: snap.id,
+      ownerUid: String(data.ownerUid || ''),
+      name: String(data.name || 'Untitled'),
+      color: String(data.color || '#203151'),
+      privacyMode,
+      isPinned: Boolean(data.isPinned),
+      isSystemHolding: Boolean(data.isSystemHolding),
+      sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 1,
+      createdAt: tsToMs(data.createdAt),
+      updatedAt: tsToMs(data.updatedAt),
+    },
+    wasLegacyDisguised,
   };
 }
 
@@ -101,6 +107,7 @@ function mapNote(snap: QueryDocumentSnapshot | { id: string; data: () => Record<
   const data = snap.data();
   const createdAt = tsToMs(data.createdAt);
   const rawLinks = Array.isArray(data.links) ? data.links : [];
+  const rawDeadLinks = Array.isArray(data.deadLinks) ? data.deadLinks : [];
   const rawAttachments = Array.isArray(data.attachments) ? data.attachments : [];
   return {
     id: snap.id,
@@ -108,6 +115,9 @@ function mapNote(snap: QueryDocumentSnapshot | { id: string; data: () => Record<
     notepadId: String(data.notepadId || HOLDING_AREA_ID),
     text: String(data.text || ''),
     links: rawLinks.filter((l): l is string => typeof l === 'string').slice(0, MAX_LINKS_PER_NOTE),
+    deadLinks: rawDeadLinks
+      .filter((l): l is string => typeof l === 'string')
+      .slice(0, MAX_LINKS_PER_NOTE),
     attachments: rawAttachments.slice(0, MAX_ATTACHMENTS_PER_NOTE) as NoteAttachment[],
     dateKey:
       typeof data.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dateKey)
@@ -211,7 +221,22 @@ export async function listNotepads(uid: string): Promise<Notepad[]> {
       limit(100)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => mapNotepad(d));
+    const mapped = snap.docs.map((d) => mapNotepad(d));
+    const legacyIds = mapped.filter((m) => m.wasLegacyDisguised).map((m) => m.notepad.id);
+
+    // Silently persist migration from legacy disguised -> hidden so stored docs stay clean.
+    if (legacyIds.length > 0) {
+      void Promise.allSettled(
+        legacyIds.map((padId) =>
+          updateDoc(doc(db, `${path}/${padId}`), {
+            privacyMode: 'hidden',
+            updatedAt: serverTimestamp(),
+          })
+        )
+      );
+    }
+
+    return mapped.map((m) => m.notepad);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -284,9 +309,7 @@ export async function createNotepad(
     name: string;
     color: string;
     privacyMode: PrivacyMode;
-    decoyName?: string;
-    decoyIcon?: string;
-    decoyBody?: string;
+    isPinned?: boolean;
     sortOrder: number;
   }
 ): Promise<Notepad> {
@@ -298,17 +321,12 @@ export async function createNotepad(
     name: cleanName,
     color: /^#[0-9a-fA-F]{6}$/.test(input.color) ? input.color : '#203151',
     privacyMode: input.privacyMode,
+    isPinned: Boolean(input.isPinned),
     isSystemHolding: false,
     sortOrder: Math.max(1, Math.min(10000, Math.round(input.sortOrder))),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-
-  if (input.privacyMode === 'disguised') {
-    payload.decoyName = (input.decoyName || 'Grocery List').trim().slice(0, MAX_NOTEPAD_NAME_LEN);
-    payload.decoyIcon = (input.decoyIcon || 'list').slice(0, 32);
-    payload.decoyBody = (input.decoyBody || DEFAULT_DECOY_BODY).slice(0, MAX_DECOY_BODY_LEN);
-  }
 
   try {
     await setDoc(doc(db, path), payload);
@@ -319,10 +337,8 @@ export async function createNotepad(
       name: cleanName,
       color: payload.color as string,
       privacyMode: input.privacyMode,
+      isPinned: Boolean(input.isPinned),
       isSystemHolding: false,
-      decoyName: payload.decoyName as string | undefined,
-      decoyIcon: payload.decoyIcon as string | undefined,
-      decoyBody: payload.decoyBody as string | undefined,
       sortOrder: payload.sortOrder as number,
       createdAt: now,
       updatedAt: now,
@@ -339,9 +355,6 @@ export async function updateNotepad(
     name: string;
     color: string;
     privacyMode: PrivacyMode;
-    decoyName?: string;
-    decoyIcon?: string;
-    decoyBody?: string;
     sortOrder: number;
   }
 ): Promise<void> {
@@ -354,14 +367,40 @@ export async function updateNotepad(
     updatedAt: serverTimestamp(),
   };
 
-  if (updates.privacyMode === 'disguised') {
-    payload.decoyName = (updates.decoyName || 'Grocery List').trim().slice(0, MAX_NOTEPAD_NAME_LEN);
-    payload.decoyIcon = (updates.decoyIcon || 'list').slice(0, 32);
-    payload.decoyBody = (updates.decoyBody || DEFAULT_DECOY_BODY).slice(0, MAX_DECOY_BODY_LEN);
-  }
-
   try {
     await updateDoc(doc(db, path), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateNotepadPinned(
+  uid: string,
+  padId: string,
+  isPinned: boolean
+): Promise<void> {
+  const path = `users/${uid}/privateNotepads/${padId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      isPinned,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateNotepadPrivacyMode(
+  uid: string,
+  padId: string,
+  privacyMode: PrivacyMode
+): Promise<void> {
+  const path = `users/${uid}/privateNotepads/${padId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      privacyMode,
+      updatedAt: serverTimestamp(),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -447,43 +486,54 @@ export async function fetchUnlockedNotesForSearchAndGallery(
   }
 }
 
-export async function createNote(
-  uid: string,
-  input: {
-    id?: string;
-    notepadId: string;
-    text: string;
-    links: string[];
-    attachments: NoteAttachment[];
-    source: NoteSource;
-  }
-): Promise<NoteItem> {
+export interface BatchNoteInput {
+  id?: string;
+  notepadId: string;
+  text: string;
+  links: string[];
+  deadLinks?: string[];
+  attachments: NoteAttachment[];
+  dateKey?: string;
+  source: NoteSource;
+}
+
+export async function createNote(uid: string, input: BatchNoteInput): Promise<NoteItem> {
   const id = input.id || generateSafeId('nt');
   const path = `users/${uid}/privateNotes/${id}`;
   const now = Date.now();
-  const dateKey = toLocalDateKey(now);
+  const dateKey =
+    input.dateKey && /^\d{4}-\d{2}-\d{2}$/.test(input.dateKey)
+      ? input.dateKey
+      : toLocalDateKey(now);
   const cleanText = input.text.slice(0, MAX_NOTE_TEXT_LEN);
   const cleanLinks = input.links.slice(0, MAX_LINKS_PER_NOTE);
+  const cleanDeadLinks = (input.deadLinks || []).slice(0, MAX_LINKS_PER_NOTE);
   const cleanAttachments = input.attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE);
 
+  const payload: Record<string, unknown> = {
+    ownerUid: uid,
+    notepadId: input.notepadId,
+    text: cleanText,
+    links: cleanLinks,
+    attachments: cleanAttachments,
+    dateKey,
+    source: input.source,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (cleanDeadLinks.length > 0) {
+    payload.deadLinks = cleanDeadLinks;
+  }
+
   try {
-    await setDoc(doc(db, path), {
-      ownerUid: uid,
-      notepadId: input.notepadId,
-      text: cleanText,
-      links: cleanLinks,
-      attachments: cleanAttachments,
-      dateKey,
-      source: input.source,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, path), payload);
     return {
       id,
       ownerUid: uid,
       notepadId: input.notepadId,
       text: cleanText,
       links: cleanLinks,
+      deadLinks: cleanDeadLinks,
       attachments: cleanAttachments,
       dateKey,
       source: input.source,
@@ -492,6 +542,171 @@ export async function createNote(
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function createNotesBatch(uid: string, inputs: BatchNoteInput[]): Promise<NoteItem[]> {
+  if (inputs.length === 0) return [];
+  const colPath = `users/${uid}/privateNotes`;
+  const created: NoteItem[] = [];
+  const baseNow = Date.now();
+
+  try {
+    for (let i = 0; i < inputs.length; i += 400) {
+      const slice = inputs.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (let j = 0; j < slice.length; j += 1) {
+        const input = slice[j];
+        const seq = String(i + j).padStart(4, '0');
+        const id = input.id || generateSafeId(`nt_${seq}`);
+        const dateKey =
+          input.dateKey && /^\d{4}-\d{2}-\d{2}$/.test(input.dateKey)
+            ? input.dateKey
+            : toLocalDateKey(baseNow);
+        const cleanText = input.text.slice(0, MAX_NOTE_TEXT_LEN);
+        const cleanLinks = input.links.slice(0, MAX_LINKS_PER_NOTE);
+        const cleanDeadLinks = (input.deadLinks || []).slice(0, MAX_LINKS_PER_NOTE);
+        const cleanAttachments = input.attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE);
+
+        const payload: Record<string, unknown> = {
+          ownerUid: uid,
+          notepadId: input.notepadId,
+          text: cleanText,
+          links: cleanLinks,
+          attachments: cleanAttachments,
+          dateKey,
+          source: input.source,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (cleanDeadLinks.length > 0) {
+          payload.deadLinks = cleanDeadLinks;
+        }
+        batch.set(doc(db, `${colPath}/${id}`), payload);
+        created.push({
+          id,
+          ownerUid: uid,
+          notepadId: input.notepadId,
+          text: cleanText,
+          links: cleanLinks,
+          deadLinks: cleanDeadLinks,
+          attachments: cleanAttachments,
+          dateKey,
+          source: input.source,
+          createdAt: baseNow + i + j,
+          updatedAt: baseNow + i + j,
+        });
+      }
+      await batch.commit();
+    }
+    return created;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, colPath);
+  }
+}
+
+export async function replaceNoteWithSplitLinks(
+  uid: string,
+  oldNoteId: string,
+  replacements: BatchNoteInput[],
+  baseCreatedAtMs: number
+): Promise<NoteItem[]> {
+  const colPath = `users/${uid}/privateNotes`;
+  const created: NoteItem[] = [];
+  if (replacements.length === 0) return created;
+
+  try {
+    // Stay safely under Firestore's 500-op batch cap; delete old note inside the final batch.
+    const chunkSize = 399;
+    for (let i = 0; i < replacements.length; i += chunkSize) {
+      const slice = replacements.slice(i, i + chunkSize);
+      const isLast = i + chunkSize >= replacements.length;
+      const batch = writeBatch(db);
+
+      for (let j = 0; j < slice.length; j += 1) {
+        const input = slice[j];
+        const seq = String(i + j).padStart(4, '0');
+        const id = input.id || generateSafeId(`nt_${seq}`);
+        const dateKey =
+          input.dateKey && /^\d{4}-\d{2}-\d{2}$/.test(input.dateKey)
+            ? input.dateKey
+            : toLocalDateKey(baseCreatedAtMs);
+        const cleanText = input.text.slice(0, MAX_NOTE_TEXT_LEN);
+        const cleanLinks = input.links.slice(0, MAX_LINKS_PER_NOTE);
+        const cleanDeadLinks = (input.deadLinks || []).slice(0, MAX_LINKS_PER_NOTE);
+        const cleanAttachments = input.attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE);
+
+        const payload: Record<string, unknown> = {
+          ownerUid: uid,
+          notepadId: input.notepadId,
+          text: cleanText,
+          links: cleanLinks,
+          attachments: cleanAttachments,
+          dateKey,
+          source: input.source,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (cleanDeadLinks.length > 0) {
+          payload.deadLinks = cleanDeadLinks;
+        }
+        batch.set(doc(db, `${colPath}/${id}`), payload);
+        created.push({
+          id,
+          ownerUid: uid,
+          notepadId: input.notepadId,
+          text: cleanText,
+          links: cleanLinks,
+          deadLinks: cleanDeadLinks,
+          attachments: cleanAttachments,
+          dateKey,
+          source: input.source,
+          createdAt: baseCreatedAtMs + i + j,
+          updatedAt: Date.now(),
+        });
+      }
+
+      if (isLast) {
+        batch.delete(doc(db, `${colPath}/${oldNoteId}`));
+      }
+      await batch.commit();
+    }
+    return created;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${colPath}/${oldNoteId}`);
+  }
+}
+
+export async function updateNoteDeadLinks(
+  uid: string,
+  noteId: string,
+  deadLinks: string[]
+): Promise<void> {
+  const path = `users/${uid}/privateNotes/${noteId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      deadLinks: deadLinks.slice(0, MAX_LINKS_PER_NOTE),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteNotesBatch(uid: string, noteIds: string[]): Promise<void> {
+  if (noteIds.length === 0) return;
+  const colPath = `users/${uid}/privateNotes`;
+  try {
+    for (let i = 0; i < noteIds.length; i += 400) {
+      const batch = writeBatch(db);
+      const slice = noteIds.slice(i, i + 400);
+      for (const noteId of slice) {
+        batch.delete(doc(db, `${colPath}/${noteId}`));
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, colPath);
   }
 }
 

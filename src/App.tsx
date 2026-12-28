@@ -2,18 +2,17 @@ import { Capacitor } from '@capacitor/core';
 import type { User } from 'firebase/auth';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
-  BookOpen,
-  Calendar,
   EyeOff,
   FolderKanban,
   Images,
   Inbox,
-  ListChecks,
+  LayoutGrid,
+  List,
   Lock,
+  Pin,
   Plus,
   Search,
   Settings,
-  Utensils,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -36,6 +35,7 @@ import {
   HOLDING_AREA_ID,
   inferAttachmentKind,
   MAX_ATTACHMENTS_PER_NOTE,
+  PADS_VIEW_MODE_STORAGE_KEY,
 } from './lib/constants';
 import { derivePinHash, verifyPin } from './lib/crypto';
 import {
@@ -54,10 +54,13 @@ import {
   subscribeAuthState,
   subscribeDriveConnection,
 } from './lib/firebase';
+import type { CleanupMode } from './components/LinkCleanupModal';
 import {
   createNote,
+  createNotesBatch,
   createNotepad,
   deleteNoteDoc,
+  deleteNotesBatch,
   deleteNotepadAndNotes,
   ensureVaultBootstrap,
   fetchAllNotesInNotepad,
@@ -65,13 +68,24 @@ import {
   listNotepads,
   listNotesForNotepad,
   moveNoteToNotepad,
+  replaceNoteWithSplitLinks,
   updateNoteAttachments,
+  updateNoteDeadLinks,
   updateNotepad,
+  updateNotepadPinned,
+  updateNotepadPrivacyMode,
   updateNoteText,
   updateVaultDriveFolderId,
   updateVaultPin,
   updateVaultPreferences,
+  type BatchNoteInput,
 } from './lib/firestore';
+import {
+  analyzeNotepadLinks,
+  canonicalizeUrlKey,
+  extractAllLinks,
+  stripLinksFromText,
+} from './lib/links';
 import { measureMediaDimensions } from './lib/mediaUtils';
 import {
   consumeStagedPwaShares,
@@ -86,6 +100,7 @@ import type {
   AutoLockMinutes,
   NoteAttachment,
   Notepad,
+  NotepadsViewMode,
   NoteItem,
   NoteSource,
   PrivacyMode,
@@ -102,14 +117,11 @@ type PendingDeleteTarget =
 type PendingPinIntent =
   | { kind: 'reveal_private' }
   | { kind: 'unlock_notepad'; padId: string }
-  | { kind: 'setup_pin'; thenSaveNotepad?: boolean };
-
-function DecoyRailIcon({ icon }: { icon?: string }) {
-  if (icon === 'book') return <BookOpen className="w-4 h-4 text-white" />;
-  if (icon === 'utensils') return <Utensils className="w-4 h-4 text-white" />;
-  if (icon === 'calendar') return <Calendar className="w-4 h-4 text-white" />;
-  return <ListChecks className="w-4 h-4 text-white" />;
-}
+  | {
+      kind: 'setup_pin';
+      thenSaveNotepad?: boolean;
+      thenSetPrivacy?: { padId: string; mode: PrivacyMode };
+    };
 
 function NoteyShell() {
   // All React hooks strictly at the top level before any early returns.
@@ -136,6 +148,17 @@ function NoteyShell() {
 
   const [unlockedNotesCache, setUnlockedNotesCache] = useState<NoteItem[]>([]);
   const [unlockedCacheLoading, setUnlockedCacheLoading] = useState(false);
+  const [galleryIncludePrivate, setGalleryIncludePrivate] = useState(false);
+  const [galleryPrivateNotes, setGalleryPrivateNotes] = useState<NoteItem[]>([]);
+  const [galleryPrivateLoading, setGalleryPrivateLoading] = useState(false);
+
+  const [padsViewMode, setPadsViewMode] = useState<NotepadsViewMode>(() => {
+    try {
+      return window.localStorage.getItem(PADS_VIEW_MODE_STORAGE_KEY) === 'tile' ? 'tile' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
 
   const [inPadSearchOpen, setInPadSearchOpen] = useState(false);
   const [inPadSearchQuery, setInPadSearchQuery] = useState('');
@@ -151,6 +174,8 @@ function NoteyShell() {
   const [isPrivateRevealed, setIsPrivateRevealed] = useState(false);
   const [unlockedNotepadIds, setUnlockedNotepadIds] = useState<Set<string>>(() => new Set());
   const idleTimerRef = useRef<number | null>(null);
+  const [migratingLinks, setMigratingLinks] = useState(false);
+  const migratedPadsRef = useRef<Set<string>>(new Set());
 
   // Modals & sheets
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -204,14 +229,51 @@ function NoteyShell() {
     [notepads]
   );
 
+  const privatePadIds = useMemo(
+    () =>
+      notepads
+        .filter((p) => !p.isSystemHolding && (p.privacyMode === 'locked' || p.privacyMode === 'hidden'))
+        .map((p) => p.id),
+    [notepads]
+  );
+
   const visibleNotepads = useMemo(
     () =>
-      notepads.filter((p) => {
-        if (p.privacyMode === 'hidden' && !isPrivateRevealed) return false;
-        return true;
-      }),
+      notepads
+        .filter((p) => {
+          if (p.isSystemHolding) return false;
+          if (p.privacyMode === 'hidden' && !isPrivateRevealed) return false;
+          return true;
+        })
+        .sort((a, b) => {
+          const pinDiff = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+          if (pinDiff !== 0) return pinDiff;
+          return a.sortOrder - b.sortOrder;
+        }),
     [notepads, isPrivateRevealed]
   );
+
+  const pinnedNotepads = useMemo(
+    () => visibleNotepads.filter((p) => p.isPinned),
+    [visibleNotepads]
+  );
+  const unpinnedNotepads = useMemo(
+    () => visibleNotepads.filter((p) => !p.isPinned),
+    [visibleNotepads]
+  );
+
+  const galleryNotes = useMemo(() => {
+    if (!isPrivateRevealed || !galleryIncludePrivate) return unlockedNotesCache;
+    const seen = new Set<string>();
+    const merged: NoteItem[] = [];
+    for (const item of [...unlockedNotesCache, ...galleryPrivateNotes]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+    }
+    merged.sort((a, b) => b.createdAt - a.createdAt);
+    return merged;
+  }, [isPrivateRevealed, galleryIncludePrivate, unlockedNotesCache, galleryPrivateNotes]);
 
   const activeNotepad = useMemo(() => {
     return (
@@ -234,6 +296,8 @@ function NoteyShell() {
   const lockNow = useCallback(() => {
     setIsPrivateRevealed(false);
     setUnlockedNotepadIds(new Set());
+    setGalleryIncludePrivate(false);
+    setGalleryPrivateNotes([]);
     if (idleTimerRef.current !== null) {
       window.clearTimeout(idleTimerRef.current);
       idleTimerRef.current = null;
@@ -245,7 +309,7 @@ function NoteyShell() {
       }
       return curr;
     });
-    showToast('Private notepads locked');
+    showToast('Locked');
   }, [notepadsById, showToast]);
 
   const resetIdleLockTimer = useCallback(() => {
@@ -308,6 +372,8 @@ function NoteyShell() {
         setNotepads([]);
         setNotes([]);
         setUnlockedNotesCache([]);
+        setGalleryIncludePrivate(false);
+        setGalleryPrivateNotes([]);
         setIsPrivateRevealed(false);
         setUnlockedNotepadIds(new Set());
         clearDrivePreviewCache();
@@ -416,7 +482,7 @@ function NoteyShell() {
       })
       .catch((err) => {
         if (!cancelled) {
-          showToast(err instanceof Error ? err.message : 'Could not load vault.');
+          showToast(err instanceof Error ? err.message : 'Could not load Notey.');
         }
       })
       .finally(() => {
@@ -439,9 +505,83 @@ function NoteyShell() {
       setNotesLoading(true);
       try {
         const res = await listNotesForNotepad(uid, pad.id, null);
-        setNotes(res.notes);
+        let currentNotes = res.notes;
+        setNotes(currentNotes);
         setNotesCursor(res.lastDoc);
         setNotesHasMore(res.hasMore);
+
+        // One-time per session auto-split of legacy multi-link notes in this notepad
+        if (!migratedPadsRef.current.has(pad.id)) {
+          migratedPadsRef.current.add(pad.id);
+          const bulkNotes = currentNotes.filter(
+            (n) => n.attachments.length === 0 && extractAllLinks(n.text).length >= 2
+          );
+          if (bulkNotes.length > 0) {
+            setMigratingLinks(true);
+            try {
+              let totalLinksSplit = 0;
+              const replacementsByOldId = new Map<string, NoteItem[]>();
+
+              for (const oldNote of bulkNotes) {
+                const linksFound = extractAllLinks(oldNote.text);
+                const remainder = stripLinksFromText(oldNote.text);
+                const oldDeadKeys = new Set(
+                  (oldNote.deadLinks || []).map((d) => canonicalizeUrlKey(d))
+                );
+                const batchInputs: BatchNoteInput[] = [];
+                if (remainder.length > 0) {
+                  batchInputs.push({
+                    notepadId: oldNote.notepadId,
+                    text: remainder,
+                    links: [],
+                    attachments: [],
+                    dateKey: oldNote.dateKey,
+                    source: oldNote.source,
+                  });
+                }
+                for (const url of linksFound) {
+                  const isDead = oldDeadKeys.has(canonicalizeUrlKey(url));
+                  batchInputs.push({
+                    notepadId: oldNote.notepadId,
+                    text: url,
+                    links: [url],
+                    deadLinks: isDead ? [url] : [],
+                    attachments: [],
+                    dateKey: oldNote.dateKey,
+                    source: oldNote.source,
+                  });
+                }
+                const createdItems = await replaceNoteWithSplitLinks(
+                  uid,
+                  oldNote.id,
+                  batchInputs,
+                  oldNote.createdAt
+                );
+                replacementsByOldId.set(oldNote.id, createdItems);
+                totalLinksSplit += linksFound.length;
+              }
+
+              const nextNotes: NoteItem[] = [];
+              for (const n of currentNotes) {
+                const rep = replacementsByOldId.get(n.id);
+                if (rep) {
+                  nextNotes.push(...rep);
+                } else {
+                  nextNotes.push(n);
+                }
+              }
+              currentNotes = nextNotes;
+              setNotes(nextNotes);
+              if (totalLinksSplit > 0) {
+                showToast(`Split ${totalLinksSplit} links into individual messages`);
+              }
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Could not split older links.');
+            } finally {
+              setMigratingLinks(false);
+            }
+          }
+        }
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not load notes.');
       } finally {
@@ -463,17 +603,39 @@ function NoteyShell() {
       const items = await fetchUnlockedNotesForSearchAndGallery(user.uid, unlockedStandardPadIds);
       setUnlockedNotesCache(items);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not load unlocked items.');
+      showToast(err instanceof Error ? err.message : 'Could not load items.');
     } finally {
       setUnlockedCacheLoading(false);
     }
   }, [user, unlockedStandardPadIds, showToast]);
+
+  const loadGalleryPrivateNotes = useCallback(async () => {
+    if (!user || !isPrivateRevealed || privatePadIds.length === 0) {
+      setGalleryPrivateNotes([]);
+      return;
+    }
+    setGalleryPrivateLoading(true);
+    try {
+      const items = await fetchUnlockedNotesForSearchAndGallery(user.uid, privatePadIds);
+      setGalleryPrivateNotes(items);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not load private media.');
+    } finally {
+      setGalleryPrivateLoading(false);
+    }
+  }, [user, isPrivateRevealed, privatePadIds, showToast]);
 
   useEffect(() => {
     if (user && (activeTab === 'gallery' || activeTab === 'search')) {
       void loadUnlockedCache();
     }
   }, [user, activeTab, loadUnlockedCache]);
+
+  useEffect(() => {
+    if (user && activeTab === 'gallery' && isPrivateRevealed && galleryIncludePrivate) {
+      void loadGalleryPrivateNotes();
+    }
+  }, [user, activeTab, isPrivateRevealed, galleryIncludePrivate, loadGalleryPrivateNotes]);
 
   const flushMediaQueue = useCallback(async () => {
     if (!user || !settings || !driveConnected || !isOnline || flushingQueue) return;
@@ -573,6 +735,57 @@ function NoteyShell() {
       const attachments: NoteAttachment[] = [];
 
       const limitedFiles = files.slice(0, MAX_ATTACHMENTS_PER_NOTE);
+
+      // Mass link paste (2+ URLs, no attachments): split into standalone single-link messages
+      if (limitedFiles.length === 0) {
+        const allLinks = extractAllLinks(text);
+        if (allLinks.length >= 2) {
+          const remainder = stripLinksFromText(text);
+          const batchInputs: BatchNoteInput[] = [];
+          if (remainder.length > 0) {
+            batchInputs.push({
+              notepadId: targetNotepadId,
+              text: remainder,
+              links: [],
+              attachments: [],
+              source,
+            });
+          }
+          const existingKeys =
+            activeNotepadId === targetNotepadId
+              ? new Set(analyzeNotepadLinks(notes).seenCanonicalKeys)
+              : new Set<string>();
+          let duplicateCount = 0;
+
+          for (const url of allLinks) {
+            const key = canonicalizeUrlKey(url);
+            if (existingKeys.has(key)) {
+              duplicateCount += 1;
+            } else {
+              existingKeys.add(key);
+            }
+            batchInputs.push({
+              notepadId: targetNotepadId,
+              text: url,
+              links: [url],
+              attachments: [],
+              source,
+            });
+          }
+
+          const createdItems = await createNotesBatch(user.uid, batchInputs);
+          if (activeNotepadId === targetNotepadId) {
+            setNotes((prev) => [...prev, ...createdItems]);
+          }
+          showToast(
+            duplicateCount > 0
+              ? `Split ${allLinks.length} links (${duplicateCount} flagged as duplicate${duplicateCount === 1 ? '' : 's'})`
+              : `Split ${allLinks.length} links into individual messages`
+          );
+          return;
+        }
+      }
+
       let folderId = settings.driveFolderId;
 
       if (limitedFiles.length > 0 && driveConnected && isOnline) {
@@ -659,6 +872,12 @@ function NoteyShell() {
         });
       }
 
+      const isSingleDup =
+        limitedFiles.length === 0 &&
+        links.length === 1 &&
+        activeNotepadId === targetNotepadId &&
+        analyzeNotepadLinks(notes).seenCanonicalKeys.has(canonicalizeUrlKey(links[0]));
+
       const created = await createNote(user.uid, {
         id: noteId,
         notepadId: targetNotepadId,
@@ -678,9 +897,61 @@ function NoteyShell() {
             ? 'Saved offline — queued for Drive upload'
             : 'Saved locally — connect Drive to sync media'
         );
+      } else if (isSingleDup) {
+        showToast('Saved — flagged as duplicate');
       }
     },
-    [user, settings, driveConnected, isOnline, activeNotepadId, refreshQueuedCount, showToast]
+    [user, settings, driveConnected, isOnline, activeNotepadId, notes, refreshQueuedCount, showToast]
+  );
+
+  const handleToggleDeadLink = useCallback(
+    async (note: NoteItem, url: string) => {
+      if (!user) return;
+      const targetKey = canonicalizeUrlKey(url);
+      const prevDead = note.deadLinks || [];
+      const alreadyDead = prevDead.some((d) => d === url || canonicalizeUrlKey(d) === targetKey);
+      const nextDead = alreadyDead
+        ? prevDead.filter((d) => d !== url && canonicalizeUrlKey(d) !== targetKey)
+        : [...prevDead, url];
+
+      setNotes((prev) =>
+        prev.map((n) => (n.id === note.id ? { ...n, deadLinks: nextDead } : n))
+      );
+      try {
+        await updateNoteDeadLinks(user.uid, note.id, nextDead);
+      } catch (err) {
+        setNotes((prev) =>
+          prev.map((n) => (n.id === note.id ? { ...n, deadLinks: prevDead } : n))
+        );
+        showToast(err instanceof Error ? err.message : 'Could not update link flag.');
+      }
+    },
+    [user, showToast]
+  );
+
+  const handleBulkCleanupLinks = useCallback(
+    async (noteIds: string[], mode: CleanupMode) => {
+      if (!user || noteIds.length === 0) return;
+      try {
+        await deleteNotesBatch(user.uid, noteIds);
+        const removedSet = new Set(noteIds);
+        setNotes((prev) => prev.filter((n) => !removedSet.has(n.id)));
+        setUnlockedNotesCache((prev) => prev.filter((n) => !removedSet.has(n.id)));
+        if (viewerTarget && removedSet.has(viewerTarget.note.id)) {
+          setViewerTarget(null);
+        }
+        const label =
+          mode === 'dead'
+            ? `dead link${noteIds.length === 1 ? '' : 's'}`
+            : mode === 'duplicates'
+              ? `duplicate${noteIds.length === 1 ? '' : 's'}`
+              : `link${noteIds.length === 1 ? '' : 's'}`;
+        showToast(`Deleted ${noteIds.length} ${label}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Cleanup failed.');
+      }
+    },
+    [user, viewerTarget, showToast]
   );
 
   // Consume incoming PWA share_target payloads into Holding Area
@@ -778,7 +1049,12 @@ function NoteyShell() {
           pinIterations: derived.iterations,
         });
         setPinModalOpen(false);
-        showToast('Vault PIN saved');
+        if (pendingPinIntent.kind === 'setup_pin' && pendingPinIntent.thenSetPrivacy && user) {
+          const { padId, mode } = pendingPinIntent.thenSetPrivacy;
+          await applyNotepadPrivacyChange(padId, mode);
+        } else {
+          showToast('PIN saved');
+        }
         return;
       }
 
@@ -801,7 +1077,7 @@ function NoteyShell() {
         });
       } else {
         setIsPrivateRevealed(true);
-        showToast('Private notepads unlocked');
+        showToast('Unlocked');
       }
       resetIdleLockTimer();
     } catch (err) {
@@ -811,13 +1087,81 @@ function NoteyShell() {
     }
   };
 
+  const handleTogglePadsViewMode = (mode: NotepadsViewMode) => {
+    setPadsViewMode(mode);
+    try {
+      window.localStorage.setItem(PADS_VIEW_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage quota or private browsing errors
+    }
+  };
+
+  const handleTogglePinNotepad = async (pad: Notepad) => {
+    if (!user || pad.isSystemHolding) return;
+    const nextPinned = !pad.isPinned;
+    setNotepads((prev) =>
+      prev.map((p) => (p.id === pad.id ? { ...p, isPinned: nextPinned } : p))
+    );
+    try {
+      await updateNotepadPinned(user.uid, pad.id, nextPinned);
+      showToast(nextPinned ? `Pinned "${pad.name}"` : `Unpinned "${pad.name}"`);
+    } catch (err) {
+      setNotepads((prev) =>
+        prev.map((p) => (p.id === pad.id ? { ...p, isPinned: pad.isPinned } : p))
+      );
+      showToast(err instanceof Error ? err.message : 'Could not update pin.');
+    }
+  };
+
+  const applyNotepadPrivacyChange = async (padId: string, mode: PrivacyMode) => {
+    if (!user) return;
+    const target = notepads.find((p) => p.id === padId);
+    if (!target || target.isSystemHolding) return;
+    const prevMode = target.privacyMode;
+    setNotepads((prev) =>
+      prev.map((p) => (p.id === padId ? { ...p, privacyMode: mode } : p))
+    );
+    if (mode !== 'standard') {
+      setUnlockedNotepadIds((prev) => {
+        const next = new Set(prev);
+        next.add(padId);
+        return next;
+      });
+    }
+    try {
+      await updateNotepadPrivacyMode(user.uid, padId, mode);
+      if (mode === 'hidden') {
+        showToast('Set to Hidden — hold top-left title to reveal after locking');
+      } else if (mode === 'locked') {
+        showToast('Set to Locked');
+      } else {
+        showToast('Set to Standard');
+      }
+      resetIdleLockTimer();
+    } catch (err) {
+      setNotepads((prev) =>
+        prev.map((p) => (p.id === padId ? { ...p, privacyMode: prevMode } : p))
+      );
+      showToast(err instanceof Error ? err.message : 'Could not update privacy mode.');
+    }
+  };
+
+  const handleChangeNotepadPrivacyMode = (pad: Notepad, mode: PrivacyMode) => {
+    if (pad.isSystemHolding || mode === pad.privacyMode) return;
+    if (mode !== 'standard' && !hasPinConfigured) {
+      setPendingPinIntent({ kind: 'setup_pin', thenSetPrivacy: { padId: pad.id, mode } });
+      setPinModalMode('setup');
+      setPinModalError(null);
+      setPinModalOpen(true);
+      return;
+    }
+    void applyNotepadPrivacyChange(pad.id, mode);
+  };
+
   const handleSaveNotepad = async (data: {
     name: string;
     color: string;
     privacyMode: PrivacyMode;
-    decoyName?: string;
-    decoyIcon?: string;
-    decoyBody?: string;
   }) => {
     if (!user) return;
     setSavingNotepad(true);
@@ -855,19 +1199,29 @@ function NoteyShell() {
     try {
       await moveNoteToNotepad(user.uid, moveTargetNote.id, targetNotepadId);
       setNotes((prev) => prev.filter((n) => n.id !== moveTargetNote.id));
+      const targetPad = notepadsById[targetNotepadId];
+      const isTargetStandard =
+        !targetPad || targetPad.isSystemHolding || targetPad.privacyMode === 'standard';
       setUnlockedNotesCache((prev) =>
-        prev.map((n) =>
-          n.id === moveTargetNote.id ? { ...n, notepadId: targetNotepadId } : n
-        )
+        isTargetStandard
+          ? prev.map((n) =>
+              n.id === moveTargetNote.id ? { ...n, notepadId: targetNotepadId } : n
+            )
+          : prev.filter((n) => n.id !== moveTargetNote.id)
+      );
+      setGalleryPrivateNotes((prev) =>
+        isTargetStandard
+          ? prev.filter((n) => n.id !== moveTargetNote.id)
+          : prev.some((n) => n.id === moveTargetNote.id)
+            ? prev.map((n) =>
+                n.id === moveTargetNote.id ? { ...n, notepadId: targetNotepadId } : n
+              )
+            : [{ ...moveTargetNote, notepadId: targetNotepadId }, ...prev]
       );
       if (viewerTarget?.note.id === moveTargetNote.id) {
         setViewerTarget(null);
       }
-      const targetPad = notepadsById[targetNotepadId];
-      const displayLabel =
-        targetPad?.privacyMode === 'disguised' && !isPrivateRevealed
-          ? targetPad.decoyName || 'Grocery List'
-          : targetPad?.name || 'notepad';
+      const displayLabel = targetPad?.name || 'notepad';
       setMoveTargetNote(null);
       showToast(`Moved to ${displayLabel}`);
     } catch (err) {
@@ -892,6 +1246,7 @@ function NoteyShell() {
         await deleteNoteDoc(user.uid, target.id);
         setNotes((prev) => prev.filter((n) => n.id !== target.id));
         setUnlockedNotesCache((prev) => prev.filter((n) => n.id !== target.id));
+        setGalleryPrivateNotes((prev) => prev.filter((n) => n.id !== target.id));
         if (viewerTarget?.note.id === target.id) setViewerTarget(null);
         await refreshQueuedCount(user.uid);
         showToast('Note deleted');
@@ -909,6 +1264,9 @@ function NoteyShell() {
           prev.map((n) => (n.id === note.id ? { ...n, attachments: nextAtts } : n))
         );
         setUnlockedNotesCache((prev) =>
+          prev.map((n) => (n.id === note.id ? { ...n, attachments: nextAtts } : n))
+        );
+        setGalleryPrivateNotes((prev) =>
           prev.map((n) => (n.id === note.id ? { ...n, attachments: nextAtts } : n))
         );
         setViewerTarget(null);
@@ -991,7 +1349,7 @@ function NoteyShell() {
         description:
           driveCount > 0
             ? `This permanently deletes the note and removes ${driveCount} linked file${driveCount === 1 ? '' : 's'} from Google Drive.`
-            : 'This permanently deletes the note from your vault.',
+            : 'This permanently deletes the note.',
         label: 'Delete note',
       };
     }
@@ -1034,7 +1392,7 @@ function NoteyShell() {
   if (bootstrapping || !settings || !activeNotepad) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F7F3EB] dark:bg-[#101828] text-[#203151] dark:text-[#F4F0E8]">
-        <div className="text-sm font-medium opacity-70">Opening your vault…</div>
+        <div className="text-sm font-medium opacity-70">Opening Notey…</div>
       </div>
     );
   }
@@ -1049,7 +1407,6 @@ function NoteyShell() {
           <div
             {...titleLongPress.handlers}
             className="flex items-center gap-2.5 cursor-pointer long-press-target"
-            title="Long-press to reveal private notepads"
           >
             <div className="w-8 h-8 rounded-lg bg-[#203151] flex items-center justify-center">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1075,7 +1432,7 @@ function NoteyShell() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              aria-label="Vault settings"
+              aria-label="Settings"
               className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl hover:bg-[#EFE9DC] dark:hover:bg-white/10"
             >
               <Settings className="w-4 h-4" />
@@ -1107,7 +1464,7 @@ function NoteyShell() {
             }`}
           >
             <Images className="w-4 h-4 shrink-0" />
-            <span className="truncate">Unlocked Media</span>
+            <span className="truncate">Media</span>
           </button>
           <button
             type="button"
@@ -1124,48 +1481,180 @@ function NoteyShell() {
         </nav>
 
         {/* Notepad List */}
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
-          <div className="px-3 pt-1 pb-1.5 text-xs font-medium text-[#203151]/55 dark:text-[#F4F0E8]/55">
-            Notepads
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+          <div className="px-2 pt-0.5 pb-1 flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[#203151]/55 dark:text-[#F4F0E8]/55">
+              Notepads
+            </span>
+            <div
+              role="group"
+              aria-label="Notepads layout"
+              className="flex items-center p-0.5 rounded-lg bg-[#EFE9DC] dark:bg-[#101828]"
+            >
+              <button
+                type="button"
+                onClick={() => handleTogglePadsViewMode('list')}
+                aria-label="List view"
+                aria-pressed={padsViewMode === 'list'}
+                className={`min-w-[28px] min-h-[26px] rounded-md flex items-center justify-center transition-colors ${
+                  padsViewMode === 'list'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273957] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
+                    : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTogglePadsViewMode('tile')}
+                aria-label="Tile view"
+                aria-pressed={padsViewMode === 'tile'}
+                className={`min-w-[28px] min-h-[26px] rounded-md flex items-center justify-center transition-colors ${
+                  padsViewMode === 'tile'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273957] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
+                    : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
-          {visibleNotepads
-            .filter((p) => !p.isSystemHolding)
-            .map((pad) => {
-              const isSelected =
-                activeTab === 'notepads' && activeNotepadId === pad.id;
-              const isDecoyShown = pad.privacyMode === 'disguised' && !isNotepadUnlocked(pad);
-              const label = isDecoyShown ? pad.decoyName || 'Grocery List' : pad.name;
-              return (
-                <button
-                  key={pad.id}
-                  type="button"
-                  onClick={() => selectNotepad(pad)}
-                  className={`w-full min-h-[48px] px-3 rounded-xl flex items-center gap-3 text-left transition-colors ${
-                    isSelected
-                      ? 'bg-[#EFE9DC] dark:bg-[#1E2C44] font-semibold'
-                      : 'hover:bg-[#EFE9DC]/55 dark:hover:bg-white/5'
-                  }`}
-                >
-                  <span
-                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white"
-                    style={{ backgroundColor: isDecoyShown ? '#4A5568' : pad.color }}
-                  >
-                    {isDecoyShown ? (
-                      <DecoyRailIcon icon={pad.decoyIcon} />
-                    ) : pad.privacyMode === 'hidden' ? (
+
+          {visibleNotepads.length === 0 && (
+            <div className="px-3 py-6 text-center text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55">
+              No notepads yet. Click + to create one.
+            </div>
+          )}
+
+          {(pinnedNotepads.length > 0
+            ? [
+                { key: 'pinned', title: 'Pinned', items: pinnedNotepads },
+                ...(unpinnedNotepads.length > 0
+                  ? [{ key: 'other', title: 'Notepads', items: unpinnedNotepads }]
+                  : []),
+              ]
+            : visibleNotepads.length > 0
+              ? [{ key: 'all', title: null, items: visibleNotepads }]
+              : []
+          ).map((section) => (
+            <div key={section.key} className="space-y-1">
+              {section.title && (
+                <div className="px-2 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#203151]/45 dark:text-[#F4F0E8]/45">
+                  {section.title}
+                </div>
+              )}
+              <div
+                className={
+                  padsViewMode === 'tile' ? 'grid grid-cols-2 gap-1.5' : 'space-y-1'
+                }
+              >
+                {section.items.map((pad) => {
+                  const isSelected =
+                    activeTab === 'notepads' && activeNotepadId === pad.id;
+                  const renderIcon = () =>
+                    pad.privacyMode === 'hidden' ? (
                       <EyeOff className="w-4 h-4" />
                     ) : pad.privacyMode === 'locked' ? (
                       <Lock className="w-4 h-4" />
                     ) : (
                       <span className="text-xs font-semibold">
-                        {label.slice(0, 1).toUpperCase()}
+                        {pad.name.slice(0, 1).toUpperCase()}
                       </span>
-                    )}
-                  </span>
-                  <span className="text-sm truncate flex-1">{label}</span>
-                </button>
-              );
-            })}
+                    );
+
+                  if (padsViewMode === 'tile') {
+                    return (
+                      <div
+                        key={pad.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => selectNotepad(pad)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            selectNotepad(pad);
+                          }
+                        }}
+                        className={`group relative rounded-xl p-2.5 flex flex-col gap-2 cursor-pointer transition-colors border ${
+                          isSelected
+                            ? 'bg-[#EFE9DC] dark:bg-[#1E2C44] border-[#203151]/20 dark:border-[#FFCB15]/40'
+                            : 'bg-[#F7F3EB]/70 dark:bg-[#101828]/50 border-[#203151]/8 dark:border-white/8 hover:bg-[#EFE9DC]/65 dark:hover:bg-white/8'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-1">
+                          <span
+                            className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white"
+                            style={{ backgroundColor: pad.color }}
+                          >
+                            {renderIcon()}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleTogglePinNotepad(pad);
+                            }}
+                            aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                              pad.isPinned
+                                ? 'text-[#203151] dark:text-[#FFCB15] bg-[#203151]/8 dark:bg-[#FFCB15]/15'
+                                : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[#203151]/10 dark:hover:bg-white/10'
+                            }`}
+                          >
+                            <Pin className={`w-3.5 h-3.5 ${pad.isPinned ? 'fill-current' : ''}`} />
+                          </button>
+                        </div>
+                        <span className="text-xs font-semibold truncate">{pad.name}</span>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={pad.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => selectNotepad(pad)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          selectNotepad(pad);
+                        }
+                      }}
+                      className={`group w-full min-h-[46px] pl-2.5 pr-1.5 rounded-xl flex items-center gap-2.5 text-left cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-[#EFE9DC] dark:bg-[#1E2C44] font-semibold'
+                          : 'hover:bg-[#EFE9DC]/55 dark:hover:bg-white/5'
+                      }`}
+                    >
+                      <span
+                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white"
+                        style={{ backgroundColor: pad.color }}
+                      >
+                        {renderIcon()}
+                      </span>
+                      <span className="text-sm truncate flex-1">{pad.name}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleTogglePinNotepad(pad);
+                        }}
+                        aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
+                        className={`min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                          pad.isPinned
+                            ? 'text-[#203151] dark:text-[#FFCB15]'
+                            : 'text-[#203151]/30 dark:text-[#F4F0E8]/30 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[#203151]/10 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        <Pin className={`w-3.5 h-3.5 ${pad.isPinned ? 'fill-current' : ''}`} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
 
         {/* Footer actions */}
@@ -1212,11 +1701,19 @@ function NoteyShell() {
 
         {activeTab === 'gallery' && (
           <UnlockedGallery
-            notes={unlockedNotesCache}
+            notes={galleryNotes}
             notepadsById={notepadsById}
-            loading={unlockedCacheLoading}
+            loading={unlockedCacheLoading || (galleryIncludePrivate && galleryPrivateLoading)}
             driveConnected={driveConnected}
-            onRefresh={() => void loadUnlockedCache()}
+            showPrivateToggle={isPrivateRevealed}
+            includePrivate={galleryIncludePrivate}
+            onToggleIncludePrivate={() => setGalleryIncludePrivate((v) => !v)}
+            onRefresh={() => {
+              void loadUnlockedCache();
+              if (isPrivateRevealed && galleryIncludePrivate) {
+                void loadGalleryPrivateNotes();
+              }
+            }}
             onConnectDrive={() => void handleConnectDrive()}
             onOpenAttachment={(note, attachment) => setViewerTarget({ note, attachment })}
           />
@@ -1255,6 +1752,38 @@ function NoteyShell() {
                     Lock now
                   </button>
                 )}
+                <div
+                  role="group"
+                  aria-label="Notepads layout"
+                  className="flex items-center p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#101828] mr-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePadsViewMode('list')}
+                    aria-label="List view"
+                    aria-pressed={padsViewMode === 'list'}
+                    className={`min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center transition-colors ${
+                      padsViewMode === 'list'
+                        ? 'bg-[#FFFDF9] dark:bg-[#273957] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
+                        : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
+                    }`}
+                  >
+                    <List className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePadsViewMode('tile')}
+                    aria-label="Tile view"
+                    aria-pressed={padsViewMode === 'tile'}
+                    className={`min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center transition-colors ${
+                      padsViewMode === 'tile'
+                        ? 'bg-[#FFFDF9] dark:bg-[#273957] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
+                        : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
+                    }`}
+                  >
+                    <LayoutGrid className="w-4 h-4" />
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -1269,61 +1798,148 @@ function NoteyShell() {
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
-                  aria-label="Vault settings"
+                  aria-label="Settings"
                   className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-[#EFE9DC] dark:hover:bg-white/10"
                 >
                   <Settings className="w-5 h-5" />
                 </button>
               </div>
             </header>
-            <div className="flex-1 overflow-y-auto p-3 space-y-2">
-              {visibleNotepads.map((pad) => {
-                const isDecoyShown = pad.privacyMode === 'disguised' && !isNotepadUnlocked(pad);
-                const label = isDecoyShown ? pad.decoyName || 'Grocery List' : pad.name;
-                return (
-                  <button
-                    key={pad.id}
-                    type="button"
-                    onClick={() => selectNotepad(pad)}
-                    className="w-full min-h-[60px] px-4 rounded-2xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/8 dark:border-white/8 flex items-center gap-3.5 text-left"
-                  >
-                    <span
-                      className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white"
-                      style={{ backgroundColor: isDecoyShown ? '#4A5568' : pad.color }}
-                    >
-                      {pad.isSystemHolding ? (
-                        <Inbox className="w-5 h-5" />
-                      ) : isDecoyShown ? (
-                        <DecoyRailIcon icon={pad.decoyIcon} />
-                      ) : pad.privacyMode === 'hidden' ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : pad.privacyMode === 'locked' ? (
-                        <Lock className="w-4 h-4" />
-                      ) : (
-                        <span className="font-semibold text-sm">
-                          {label.slice(0, 1).toUpperCase()}
-                        </span>
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[15px] font-semibold truncate">{label}</div>
-                      <div className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55">
-                        {pad.isSystemHolding
-                          ? 'Incoming shares inbox'
-                          : isDecoyShown
-                            ? 'List'
-                            : pad.privacyMode === 'standard'
-                              ? 'Standard'
-                              : pad.privacyMode === 'locked'
-                                ? 'Locked'
-                                : pad.privacyMode === 'disguised'
-                                  ? 'Disguised · Revealed'
-                                  : 'Hidden · Revealed'}
-                      </div>
+            <div className="flex-1 overflow-y-auto p-3 space-y-4">
+              {visibleNotepads.length === 0 && (
+                <div className="py-16 text-center px-6">
+                  <h2 className="text-base font-semibold">No notepads yet</h2>
+                  <p className="mt-1 text-sm text-[#203151]/60 dark:text-[#F4F0E8]/60">
+                    Tap + above to create your first notepad.
+                  </p>
+                </div>
+              )}
+
+              {(pinnedNotepads.length > 0
+                ? [
+                    { key: 'pinned', title: 'Pinned', items: pinnedNotepads },
+                    ...(unpinnedNotepads.length > 0
+                      ? [{ key: 'other', title: 'All Notepads', items: unpinnedNotepads }]
+                      : []),
+                  ]
+                : visibleNotepads.length > 0
+                  ? [{ key: 'all', title: null, items: visibleNotepads }]
+                  : []
+              ).map((section) => (
+                <div key={section.key} className="space-y-2">
+                  {section.title && (
+                    <div className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[#203151]/50 dark:text-[#F4F0E8]/50">
+                      {section.title}
                     </div>
-                  </button>
-                );
-              })}
+                  )}
+                  <div
+                    className={
+                      padsViewMode === 'tile'
+                        ? 'grid grid-cols-2 gap-2.5'
+                        : 'space-y-2'
+                    }
+                  >
+                    {section.items.map((pad) => {
+                      const renderIcon = () =>
+                        pad.privacyMode === 'hidden' ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : pad.privacyMode === 'locked' ? (
+                          <Lock className="w-4 h-4" />
+                        ) : (
+                          <span className="font-semibold text-sm">
+                            {pad.name.slice(0, 1).toUpperCase()}
+                          </span>
+                        );
+
+                      if (padsViewMode === 'tile') {
+                        return (
+                          <div
+                            key={pad.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => selectNotepad(pad)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                selectNotepad(pad);
+                              }
+                            }}
+                            className="rounded-2xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/8 dark:border-white/8 p-3.5 flex flex-col gap-3 min-h-[108px] cursor-pointer active:scale-[0.99] transition-transform"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span
+                                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white"
+                                style={{ backgroundColor: pad.color }}
+                              >
+                                {renderIcon()}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleTogglePinNotepad(pad);
+                                }}
+                                aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
+                                className={`min-w-[36px] min-h-[36px] -mr-1.5 -mt-1.5 rounded-xl flex items-center justify-center transition-colors ${
+                                  pad.isPinned
+                                    ? 'text-[#203151] dark:text-[#FFCB15] bg-[#203151]/8 dark:bg-[#FFCB15]/14'
+                                    : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                                }`}
+                              >
+                                <Pin className={`w-4 h-4 ${pad.isPinned ? 'fill-current' : ''}`} />
+                              </button>
+                            </div>
+                            <div className="min-w-0 mt-auto">
+                              <div className="text-[15px] font-semibold truncate">{pad.name}</div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          key={pad.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => selectNotepad(pad)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              selectNotepad(pad);
+                            }
+                          }}
+                          className="w-full min-h-[60px] pl-4 pr-2 rounded-2xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/8 dark:border-white/8 flex items-center gap-3 text-left cursor-pointer active:scale-[0.99] transition-transform"
+                        >
+                          <span
+                            className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white"
+                            style={{ backgroundColor: pad.color }}
+                          >
+                            {renderIcon()}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[15px] font-semibold truncate">{pad.name}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleTogglePinNotepad(pad);
+                            }}
+                            aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
+                            className={`min-w-[42px] min-h-[42px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                              pad.isPinned
+                                ? 'text-[#203151] dark:text-[#FFCB15]'
+                                : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                            }`}
+                          >
+                            <Pin className={`w-4 h-4 ${pad.isPinned ? 'fill-current' : ''}`} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -1362,6 +1978,7 @@ function NoteyShell() {
               setEditingNotepad(activeNotepad);
               setNotepadEditorOpen(true);
             }}
+            onChangePrivacyMode={(mode) => handleChangeNotepadPrivacyMode(activeNotepad, mode)}
             onRequestDeleteNotepad={() =>
               setConfirmDelete({ type: 'notepad', notepad: activeNotepad })
             }
@@ -1376,8 +1993,11 @@ function NoteyShell() {
             }}
             onRequestMoveNote={(note) => setMoveTargetNote(note)}
             onRequestDeleteNote={(note) => setConfirmDelete({ type: 'note', note })}
+            onToggleDeadLink={(note, url) => void handleToggleDeadLink(note, url)}
+            onBulkCleanupLinks={handleBulkCleanupLinks}
             onOpenAttachment={(note, attachment) => setViewerTarget({ note, attachment })}
             onRetryQueue={() => void flushMediaQueue()}
+            migratingLinks={migratingLinks}
           />
         )}
       </main>

@@ -1,4 +1,4 @@
-import { Lock, FolderOpen, Smartphone } from 'lucide-react';
+import { FolderOpen, Smartphone } from 'lucide-react';
 
 interface SignedOutScreenProps {
   onSignIn: () => void;
@@ -22,15 +22,15 @@ export function SignedOutScreen({ onSignIn, isSigningIn, notice }: SignedOutScre
             <div>
               <h1 className="text-2xl font-semibold tracking-tight leading-none">Notey</h1>
               <p className="mt-1 text-sm text-[#203151]/65 dark:text-[#F4F0E8]/65">
-                Private notepads and media vault
+                Notepads and media
               </p>
             </div>
           </div>
 
           <p className="mt-6 text-[15px] leading-relaxed text-[#203151]/85 dark:text-[#F4F0E8]/85">
             Capture notes, links, screenshots, PDFs, and files in a fast self-chat flow. Lightweight
-            metadata syncs to your private Notey database, while full-resolution media stays in your
-            own Google Drive.
+            metadata syncs to your Notey database, while full-resolution media stays in your own
+            Google Drive.
           </p>
 
           <div className="mt-6 space-y-3 border-t border-[#203151]/10 dark:border-white/10 pt-5">
@@ -38,12 +38,6 @@ export function SignedOutScreen({ onSignIn, isSigningIn, notice }: SignedOutScre
               <Smartphone className="w-4 h-4 mt-1 text-[#203151]/70 dark:text-[#FFCB15] shrink-0" />
               <p className="text-sm text-[#203151]/80 dark:text-[#F4F0E8]/80">
                 Holding Area inbox for incoming shares with one-tap filing into colour-coded notepads.
-              </p>
-            </div>
-            <div className="flex items-start gap-3">
-              <Lock className="w-4 h-4 mt-1 text-[#203151]/70 dark:text-[#FFCB15] shrink-0" />
-              <p className="text-sm text-[#203151]/80 dark:text-[#F4F0E8]/80">
-                Locked, Disguised, and Hidden modes protected by a salted PBKDF2 PIN and auto-lock.
               </p>
             </div>
             <div className="flex items-start gap-3">

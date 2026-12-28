@@ -63,7 +63,7 @@ export function SettingsModal({
       >
         <div className="w-10 h-1 rounded-full bg-[#203151]/15 dark:bg-white/20 mx-auto mb-3 sm:hidden" />
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Vault settings</h2>
+          <h2 className="text-lg font-semibold">Settings</h2>
           <button
             type="button"
             onClick={onClose}
@@ -77,7 +77,7 @@ export function SettingsModal({
         <div className="mt-4 space-y-6">
           {/* Google Drive */}
           <section className="space-y-2.5">
-            <h3 className="text-sm font-semibold">Google Drive media vault</h3>
+            <h3 className="text-sm font-semibold">Google Drive</h3>
             <div className="rounded-2xl bg-[#F7F3EB] dark:bg-[#101828] p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -88,7 +88,7 @@ export function SettingsModal({
                   )}
                   <div className="min-w-0">
                     <div className="text-sm font-medium truncate">
-                      {driveConnected ? 'Connected (Notey Vault)' : 'Not connected'}
+                      {driveConnected ? 'Connected' : 'Not connected'}
                     </div>
                     <div className="text-xs text-[#203151]/60 dark:text-[#F4F0E8]/60">
                       Access token stays in memory only
@@ -136,14 +136,14 @@ export function SettingsModal({
 
           {/* Privacy & PIN */}
           <section className="space-y-3">
-            <h3 className="text-sm font-semibold">Privacy & lock</h3>
+            <h3 className="text-sm font-semibold">Lock</h3>
             <div className="rounded-2xl bg-[#F7F3EB] dark:bg-[#101828] p-4 space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <Shield className="w-4 h-4 text-[#203151]/70 dark:text-[#FFCB15]" />
                   <div>
                     <div className="text-sm font-medium">
-                      {hasPin ? 'Vault PIN active' : 'No PIN set'}
+                      {hasPin ? 'PIN active' : 'No PIN set'}
                     </div>
                     <div className="text-xs text-[#203151]/60 dark:text-[#F4F0E8]/60">
                       Salted PBKDF2-SHA256 hash
@@ -201,11 +201,6 @@ export function SettingsModal({
                   Lock now
                 </button>
               )}
-
-              <p className="text-xs text-[#203151]/60 dark:text-[#F4F0E8]/60 leading-relaxed">
-                Tip: long-press the Notey title or any notepad header to open the PIN prompt and
-                reveal Hidden or Disguised notepads.
-              </p>
             </div>
           </section>
 

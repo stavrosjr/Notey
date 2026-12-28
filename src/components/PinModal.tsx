@@ -104,17 +104,17 @@ export function PinModal({
     title ||
     (mode === 'setup'
       ? firstPin === null
-        ? 'Create Vault PIN'
-        : 'Confirm Vault PIN'
-      : 'Enter Vault PIN');
+        ? 'Create PIN'
+        : 'Confirm PIN'
+      : 'Enter PIN');
 
   const desc =
     subtitle ||
     (mode === 'setup'
       ? firstPin === null
-        ? 'Choose a 4 to 6 digit PIN stored as a salted PBKDF2 hash.'
+        ? 'Choose a 4 to 6 digit PIN.'
         : 'Re-enter your PIN to confirm.'
-      : 'Unlocks private notepads for this session.');
+      : 'Enter your PIN to continue.');
 
   const displayError = localError || error;
 

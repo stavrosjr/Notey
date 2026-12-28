@@ -1,3 +1,5 @@
+import { extractAllLinks } from './links';
+
 export const HOLDING_AREA_ID = 'holding-area';
 export const VAULT_SETTINGS_DOC_ID = 'main';
 export const DRIVE_VAULT_FOLDER_NAME = 'Notey Vault';
@@ -5,10 +7,10 @@ export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 export const MAX_NOTE_TEXT_LEN = 8000;
 export const MAX_NOTEPAD_NAME_LEN = 80;
-export const MAX_DECOY_BODY_LEN = 2000;
 export const MAX_ATTACHMENTS_PER_NOTE = 10;
 export const MAX_LINKS_PER_NOTE = 20;
 export const PAGE_SIZE = 40;
+export const PADS_VIEW_MODE_STORAGE_KEY = 'notey:padsViewMode';
 
 export const PIN_DEFAULT_ITERATIONS = 150000;
 
@@ -22,16 +24,6 @@ export const NOTEPAD_COLORS = [
   '#4A5568', // Stone
   '#D9A700', // Deep Gold
 ] as const;
-
-export const DECOY_ICONS = [
-  { id: 'list', label: 'Grocery list' },
-  { id: 'book', label: 'Reading notes' },
-  { id: 'utensils', label: 'Recipes' },
-  { id: 'calendar', label: 'Errands' },
-] as const;
-
-export const DEFAULT_DECOY_BODY =
-  'Oat milk\nSourdough loaf\nBananas\nOlive oil\nGreek yogurt\nFresh basil\nLaundry detergent';
 
 export function formatDateHeader(dateKey: string): string {
   const parts = dateKey.split('-').map(Number);
@@ -67,11 +59,10 @@ export function formatBytes(bytes: number): string {
 }
 
 export function extractLinks(text: string): string[] {
-  const matches = text.match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/gi) || [];
+  const matches = extractAllLinks(text);
   const seen = new Set<string>();
   const unique: string[] = [];
-  for (const raw of matches) {
-    const cleaned = raw.replace(/[.,;:!?)]+$/, '');
+  for (const cleaned of matches) {
     if (!seen.has(cleaned)) {
       seen.add(cleaned);
       unique.push(cleaned.slice(0, 2048));

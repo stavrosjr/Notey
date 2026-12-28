@@ -20,17 +20,15 @@
     },
     "PrivateNotepad": {
       "title": "PrivateNotepad",
-      "description": "User notepad metadata including colour coding, privacy mode, and optional decoy metadata for disguised mode.",
+      "description": "User notepad metadata including colour coding, pin state, and privacy mode (standard, locked, or hidden).",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "color": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^#[0-9a-fA-F]{6}$" },
-        "privacyMode": { "type": "string", "enum": ["standard", "locked", "disguised", "hidden"] },
+        "privacyMode": { "type": "string", "enum": ["standard", "locked", "hidden"] },
+        "isPinned": { "type": "boolean" },
         "isSystemHolding": { "type": "boolean" },
-        "decoyName": { "type": "string", "maxLength": 80 },
-        "decoyIcon": { "type": "string", "maxLength": 32 },
-        "decoyBody": { "type": "string", "maxLength": 2000 },
         "sortOrder": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -46,6 +44,7 @@
         "notepadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "text": { "type": "string", "maxLength": 8000 },
         "links": { "type": "array" },
+        "deadLinks": { "type": "array" },
         "attachments": { "type": "array" },
         "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "source": { "type": "string", "enum": ["composer", "share_intent", "pwa_share"] },

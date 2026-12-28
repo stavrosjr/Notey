@@ -18,7 +18,7 @@ export default defineConfig(() => {
           name: 'Notey',
           short_name: 'Notey',
           description:
-            'Private self-chat-inspired notepads and full-resolution Google Drive media vault.',
+            'Self-chat-inspired notepads and full-resolution Google Drive media.',
           theme_color: '#F7F3EB',
           background_color: '#F7F3EB',
           display: 'standalone',

@@ -1,4 +1,5 @@
-export type PrivacyMode = 'standard' | 'locked' | 'disguised' | 'hidden';
+export type PrivacyMode = 'standard' | 'locked' | 'hidden';
+export type NotepadsViewMode = 'list' | 'tile';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type AutoLockMinutes = 1 | 5 | 15;
 export type AttachmentKind = 'image' | 'video' | 'pdf' | 'audio' | 'file';
@@ -25,10 +26,8 @@ export interface Notepad {
   name: string;
   color: string;
   privacyMode: PrivacyMode;
+  isPinned?: boolean;
   isSystemHolding: boolean;
-  decoyName?: string;
-  decoyIcon?: string;
-  decoyBody?: string;
   sortOrder: number;
   createdAt: number;
   updatedAt: number;
@@ -53,6 +52,7 @@ export interface NoteItem {
   notepadId: string;
   text: string;
   links: string[];
+  deadLinks?: string[];
   attachments: NoteAttachment[];
   dateKey: string; // YYYY-MM-DD local date used for single-header date grouping
   source: NoteSource;
