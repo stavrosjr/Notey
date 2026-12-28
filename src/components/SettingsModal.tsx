@@ -264,6 +264,9 @@ export function SettingsModal({
                 Sign out
               </button>
             </div>
+            <div className="pt-1 text-center text-xs text-[#203151]/45 dark:text-[#F4F0E8]/45 tabular-nums">
+              Notey v{__APP_VERSION__}
+            </div>
           </section>
         </div>
       </div>
