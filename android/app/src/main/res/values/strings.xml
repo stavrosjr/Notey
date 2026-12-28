@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Notey</string>
+    <string name="title_activity_main">Notey</string>
+    <string name="package_name">com.notey</string>
+    <string name="custom_url_scheme">com.notey</string>
+</resources>
