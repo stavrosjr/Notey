@@ -1,0 +1,6 @@
+{
+  "name": "Notey",
+  "description": "Private self-chat-inspired notepads and full-resolution Google Drive media vault with PIN-gated privacy modes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

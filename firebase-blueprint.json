@@ -1,0 +1,72 @@
+{
+  "entities": {
+    "VaultSettings": {
+      "title": "VaultSettings",
+      "description": "Per-user privacy, PIN hash, auto-lock, theme, and Google Drive vault folder reference stored under the dedicated notey-vault database.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "pinSalt": { "type": "string", "maxLength": 64 },
+        "pinIterations": { "type": "number" },
+        "autoLockMinutes": { "type": "number", "enum": [1, 5, 15] },
+        "lockOnHide": { "type": "boolean" },
+        "driveFolderId": { "type": "string", "maxLength": 128 },
+        "themePreference": { "type": "string", "enum": ["light", "dark", "system"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "autoLockMinutes", "lockOnHide", "themePreference", "createdAt", "updatedAt"]
+    },
+    "PrivateNotepad": {
+      "title": "PrivateNotepad",
+      "description": "User notepad metadata including colour coding, privacy mode, and optional decoy metadata for disguised mode.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "color": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "privacyMode": { "type": "string", "enum": ["standard", "locked", "disguised", "hidden"] },
+        "isSystemHolding": { "type": "boolean" },
+        "decoyName": { "type": "string", "maxLength": 80 },
+        "decoyIcon": { "type": "string", "maxLength": 32 },
+        "decoyBody": { "type": "string", "maxLength": 2000 },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "color", "privacyMode", "isSystemHolding", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "PrivateNote": {
+      "title": "PrivateNote",
+      "description": "Compact (~1 KB) self-chat note entry with extracted links, date grouping key, and lightweight Google Drive attachment metadata.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "notepadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "maxLength": 8000 },
+        "links": { "type": "array" },
+        "attachments": { "type": "array" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "source": { "type": "string", "enum": ["composer", "share_intent", "pwa_share"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "notepadId", "text", "links", "attachments", "dateKey", "source", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}/vaultSettings/{settingsId}": {
+      "schema": { "$ref": "#/entities/VaultSettings" },
+      "description": "Owner-only vault configuration document (doc ID: main)."
+    },
+    "/users/{uid}/privateNotepads/{padId}": {
+      "schema": { "$ref": "#/entities/PrivateNotepad" },
+      "description": "Owner-only notepads including system Holding Area and private modes."
+    },
+    "/users/{uid}/privateNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/PrivateNote" },
+      "description": "Owner-only compact note records referencing media in Google Drive."
+    }
+  }
+}

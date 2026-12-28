@@ -1,0 +1,100 @@
+export const HOLDING_AREA_ID = 'holding-area';
+export const VAULT_SETTINGS_DOC_ID = 'main';
+export const DRIVE_VAULT_FOLDER_NAME = 'Notey Vault';
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+
+export const MAX_NOTE_TEXT_LEN = 8000;
+export const MAX_NOTEPAD_NAME_LEN = 80;
+export const MAX_DECOY_BODY_LEN = 2000;
+export const MAX_ATTACHMENTS_PER_NOTE = 10;
+export const MAX_LINKS_PER_NOTE = 20;
+export const PAGE_SIZE = 40;
+
+export const PIN_DEFAULT_ITERATIONS = 150000;
+
+export const NOTEPAD_COLORS = [
+  '#203151', // Navy
+  '#2E5A88', // Slate Blue
+  '#3A7D6B', // Sage
+  '#B87D2B', // Ochre
+  '#9E473E', // Clay
+  '#5A4D7C', // Plum
+  '#4A5568', // Stone
+  '#D9A700', // Deep Gold
+] as const;
+
+export const DECOY_ICONS = [
+  { id: 'list', label: 'Grocery list' },
+  { id: 'book', label: 'Reading notes' },
+  { id: 'utensils', label: 'Recipes' },
+  { id: 'calendar', label: 'Errands' },
+] as const;
+
+export const DEFAULT_DECOY_BODY =
+  'Oat milk\nSourdough loaf\nBananas\nOlive oil\nGreek yogurt\nFresh basil\nLaundry detergent';
+
+export function formatDateHeader(dateKey: string): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return dateKey;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  const day = dt.getDate();
+  const month = dt.toLocaleDateString('en-GB', { month: 'short' });
+  const year = dt.getFullYear();
+  return `${day} ${month} ${year}`;
+}
+
+export function formatTimeOnly(timestampMs: number): string {
+  const dt = new Date(timestampMs);
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function toLocalDateKey(timestampMs: number): string {
+  const dt = new Date(timestampMs);
+  const yyyy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function extractLinks(text: string): string[] {
+  const matches = text.match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/gi) || [];
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const raw of matches) {
+    const cleaned = raw.replace(/[.,;:!?)]+$/, '');
+    if (!seen.has(cleaned)) {
+      seen.add(cleaned);
+      unique.push(cleaned.slice(0, 2048));
+      if (unique.length >= MAX_LINKS_PER_NOTE) break;
+    }
+  }
+  return unique;
+}
+
+export function inferAttachmentKind(mimeType: string, fileName = ''): 'image' | 'video' | 'pdf' | 'audio' | 'file' {
+  const m = mimeType.toLowerCase();
+  const n = fileName.toLowerCase();
+  if (m.startsWith('image/')) return 'image';
+  if (m.startsWith('video/')) return 'video';
+  if (m.startsWith('audio/')) return 'audio';
+  if (m === 'application/pdf' || n.endsWith('.pdf')) return 'pdf';
+  return 'file';
+}
+
+export function generateSafeId(prefix = 'nt'): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+      : Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+  return `${prefix}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
