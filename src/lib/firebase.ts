@@ -158,6 +158,7 @@ async function ensureNativeSocialLogin(): Promise<void> {
   await SocialLogin.initialize({
     google: {
       webClientId,
+      skipAuthOnlyAuthorizationAfterSignIn: true,
     },
   });
   nativeSocialInitialized = true;
@@ -170,12 +171,25 @@ async function ensureNativeSocialLogin(): Promise<void> {
 export async function signInWithGoogleIdentity(): Promise<User> {
   if (Capacitor.isNativePlatform()) {
     await ensureNativeSocialLogin();
-    const res = await SocialLogin.login({
-      provider: 'google',
-      options: {
-        scopes: ['email', 'profile'],
-      },
-    });
+    let res;
+    try {
+      res = await SocialLogin.login({
+        provider: 'google',
+        options: {
+          filterByAuthorizedAccounts: false,
+        },
+      });
+    } catch (err: unknown) {
+      const e = err as { code?: string; message?: string };
+      const code = e?.code || '';
+      const message = e?.message || '';
+      if (code === 'USER_CANCELLED' || /cancelled by user/i.test(message)) {
+        throw new Error(
+          'Google Sign-In was cancelled or rejected by Android Credential Manager. If you did not dismiss the picker, verify the APK signing SHA-1 matches the com.notey Android OAuth client, VITE_GOOGLE_WEB_CLIENT_ID is the Web client ID, and your account is a Test User if consent is in Testing.'
+        );
+      }
+      throw err;
+    }
     const result = res.result as { idToken?: string | null };
     if (!result?.idToken) {
       throw new Error('Google sign-in did not return an ID token.');
