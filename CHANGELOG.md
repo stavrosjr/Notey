@@ -1,5 +1,10 @@
 # Changelog
 
+- **0.4.1**: Restored left sidebar navigation with icons and the notepads list on tablet and desktop viewports while keeping the unified top bar on mobile.
+- **0.4.0**: Moved primary navigation to a unified top bar across mobile and desktop, replaced the dot settings button with a consistent Settings gear icon, and unified toolbars, cards, segmented controls, and metadata styling across views.
+- **0.3.0**: Added expandable Markdown composer with formatting toolbar, full note editor modal with live Write/Preview, `highlight.js` code block highlighting with language badge, non-selectable line numbers, and one-tap Copy code button, plus bulk-link split protection for code snippets.
+- **0.2.4**: Fixed Android system navigation bar and modal bottom clipping, switched dark mode surfaces from navy blue to neutral dark grey, tightened mobile header spacing, and added full system back button control with tab history and double-back-to-exit.
+- **0.2.3**: Aligned native Android Google Sign-In with explicit `['email', 'profile']` scopes and surfaced the actual error code/message on `SocialLogin.login` and `signInWithCredential` failures.
 - **0.2.2**: Skipped unnecessary AuthorizationClient call and redundant scopes on initial Android Google Sign-In, and clarified Credential Manager `USER_CANCELLED` diagnostics for SHA-1/OAuth mismatches.
 - **0.2.1**: Fixed Android Google Sign-In scopes by implementing `ModifiedMainActivityForSocialLoginPlugin` and forwarding authorization activity results in `MainActivity.java`.
 - **0.2.0**: Added notepad pinning, device-saved tile/list view, in-notepad Standard/Locked/Hidden privacy menu, removed Disguised mode (auto-migrating legacy disguised pads to Hidden), excluded Holding Area from the Notepads list, and added a PIN-gated toggle to reveal private/hidden media in the Gallery.

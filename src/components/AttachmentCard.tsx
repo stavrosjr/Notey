@@ -76,7 +76,7 @@ export function AttachmentCard({
         <button
           type="button"
           onClick={() => onOpen(attachment)}
-          className={`relative block overflow-hidden rounded-xl bg-[#EFE9DC] dark:bg-[#1E2C44] text-left w-full ${
+          className={`relative block overflow-hidden rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] text-left w-full ${
             compact ? 'aspect-square' : 'max-h-[300px] min-h-[140px]'
           }`}
         >
@@ -144,7 +144,7 @@ export function AttachmentCard({
     <button
       type="button"
       onClick={() => onOpen(attachment)}
-      className="w-full min-h-[52px] rounded-xl bg-[#EFE9DC]/65 dark:bg-[#1E2C44] px-3 py-2.5 flex items-center gap-3 text-left hover:bg-[#EFE9DC] dark:hover:bg-[#273957] transition-colors"
+      className="w-full min-h-[52px] rounded-xl bg-[#EFE9DC]/65 dark:bg-[#2A2A2A] px-3 py-2.5 flex items-center gap-3 text-left hover:bg-[#EFE9DC] dark:hover:bg-[#363636] transition-colors"
     >
       <span className="w-9 h-9 rounded-lg bg-[#203151]/10 dark:bg-white/10 flex items-center justify-center shrink-0">
         <Icon className="w-4 h-4 text-[#203151] dark:text-[#FFCB15]" />

@@ -1,0 +1,255 @@
+import { Check } from 'lucide-react';
+import { Fragment, useMemo, type ReactNode } from 'react';
+import { isLinkFlaggedDead, tokenizeTextWithLinks, toSafeHref } from '../lib/links';
+import { parseMarkdownBlocks } from '../lib/markdown';
+import type { NoteItem } from '../types/notey';
+import { CodeBlockCard } from './CodeBlockCard';
+
+interface MarkdownContentProps {
+  text: string;
+  note?: NoteItem;
+}
+
+const INLINE_TOKEN_RE =
+  /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(\*\*([^*\n]+)\*\*|__([^_\n]+)__)|(~~([^~\n]+)~~)|(\*([^*\n]+)\*|_([^_\n]+)_)/g;
+
+function renderLinkifiedText(raw: string, keyPrefix: string, note?: NoteItem): ReactNode[] {
+  const segments = tokenizeTextWithLinks(raw);
+  return segments.map((seg, idx) => {
+    if (seg.type === 'link' && seg.href) {
+      const dead = note ? isLinkFlaggedDead(note, seg.value) : false;
+      return (
+        <a
+          key={`${keyPrefix}-l-${idx}`}
+          href={seg.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`underline underline-offset-2 break-all ${
+            dead
+              ? 'line-through text-[#9E473E]/75 dark:text-[#F7A49B]/75'
+              : 'text-[#2E5A88] dark:text-[#8BB8E8]'
+          }`}
+        >
+          {seg.value}
+        </a>
+      );
+    }
+    return <Fragment key={`${keyPrefix}-t-${idx}`}>{seg.value}</Fragment>;
+  });
+}
+
+function renderInlineMarkdown(input: string, keyPrefix: string, note?: NoteItem): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let lastIndex = 0;
+  let tokenIdx = 0;
+  INLINE_TOKEN_RE.lastIndex = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = INLINE_TOKEN_RE.exec(input)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(
+        ...renderLinkifiedText(
+          input.slice(lastIndex, match.index),
+          `${keyPrefix}-p-${tokenIdx}`,
+          note
+        )
+      );
+    }
+
+    const key = `${keyPrefix}-m-${tokenIdx}`;
+    if (match[1]) {
+      // Inline code — never linkify URLs inside code spans
+      nodes.push(
+        <code
+          key={key}
+          className="px-1.5 py-0.5 rounded-md bg-[#EFE9DC] dark:bg-[#2A2A2A] font-mono text-[0.86em] text-[#203151] dark:text-[#F4F0E8] break-words"
+        >
+          {match[1].slice(1, -1)}
+        </code>
+      );
+    } else if (match[2]) {
+      const label = match[3];
+      const rawUrl = match[4];
+      const href = toSafeHref(rawUrl);
+      if (href) {
+        const dead = note ? isLinkFlaggedDead(note, rawUrl) : false;
+        nodes.push(
+          <a
+            key={key}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`underline underline-offset-2 break-words ${
+              dead
+                ? 'line-through text-[#9E473E]/75 dark:text-[#F7A49B]/75'
+                : 'text-[#2E5A88] dark:text-[#8BB8E8]'
+            }`}
+          >
+            {label}
+          </a>
+        );
+      } else {
+        nodes.push(<Fragment key={key}>{match[2]}</Fragment>);
+      }
+    } else if (match[5]) {
+      const inner = match[6] ?? match[7] ?? '';
+      nodes.push(
+        <strong key={key} className="font-semibold">
+          {renderInlineMarkdown(inner, key, note)}
+        </strong>
+      );
+    } else if (match[8]) {
+      const inner = match[9] ?? '';
+      nodes.push(
+        <del key={key} className="line-through opacity-75">
+          {renderInlineMarkdown(inner, key, note)}
+        </del>
+      );
+    } else if (match[10]) {
+      const inner = match[11] ?? match[12] ?? '';
+      nodes.push(
+        <em key={key} className="italic">
+          {renderInlineMarkdown(inner, key, note)}
+        </em>
+      );
+    }
+
+    lastIndex = INLINE_TOKEN_RE.lastIndex;
+    tokenIdx += 1;
+  }
+
+  if (lastIndex < input.length) {
+    nodes.push(
+      ...renderLinkifiedText(input.slice(lastIndex), `${keyPrefix}-end-${tokenIdx}`, note)
+    );
+  }
+
+  return nodes;
+}
+
+function renderMultilineInline(text: string, keyPrefix: string, note?: NoteItem): ReactNode[] {
+  const lines = text.split('\n');
+  const out: ReactNode[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (i > 0) out.push(<br key={`${keyPrefix}-br-${i}`} />);
+    out.push(...renderInlineMarkdown(lines[i], `${keyPrefix}-ln-${i}`, note));
+  }
+  return out;
+}
+
+export function MarkdownContent({ text, note }: MarkdownContentProps) {
+  const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
+  if (blocks.length === 0) return null;
+
+  return (
+    <div className="space-y-2 text-[15px] leading-relaxed break-words">
+      {blocks.map((block, idx) => {
+        const key = `blk-${idx}`;
+        switch (block.type) {
+          case 'code':
+            return (
+              <CodeBlockCard key={key} code={block.code} language={block.language} />
+            );
+
+          case 'heading': {
+            const cls =
+              block.level === 1
+                ? 'text-xl font-bold tracking-tight pt-1'
+                : block.level === 2
+                  ? 'text-lg font-semibold tracking-tight pt-0.5'
+                  : block.level === 3
+                    ? 'text-base font-semibold pt-0.5'
+                    : 'text-[15px] font-semibold';
+            const content = renderInlineMarkdown(block.text, key, note);
+            if (block.level === 1) return <h1 key={key} className={cls}>{content}</h1>;
+            if (block.level === 2) return <h2 key={key} className={cls}>{content}</h2>;
+            if (block.level === 3) return <h3 key={key} className={cls}>{content}</h3>;
+            return <h4 key={key} className={cls}>{content}</h4>;
+          }
+
+          case 'hr':
+            return (
+              <hr
+                key={key}
+                className="my-2.5 border-0 border-t border-[#203151]/12 dark:border-white/12"
+              />
+            );
+
+          case 'blockquote':
+            return (
+              <blockquote
+                key={key}
+                className="my-1 rounded-xl bg-[#EFE9DC]/55 dark:bg-[#262626]/70 border border-[#203151]/10 dark:border-white/10 px-3.5 py-2 text-[14px] text-[#203151]/85 dark:text-[#F4F0E8]/85 italic"
+              >
+                {renderMultilineInline(block.lines.join('\n'), key, note)}
+              </blockquote>
+            );
+
+          case 'list': {
+            const hasTaskItems = block.items.some((it) => typeof it.checked === 'boolean');
+            if (block.ordered) {
+              return (
+                <ol key={key} className="list-decimal pl-5 space-y-1">
+                  {block.items.map((item, iIdx) => (
+                    <li key={`${key}-${iIdx}`} className="pl-0.5">
+                      {renderInlineMarkdown(item.text, `${key}-${iIdx}`, note)}
+                    </li>
+                  ))}
+                </ol>
+              );
+            }
+            if (hasTaskItems) {
+              return (
+                <ul key={key} className="space-y-1.5">
+                  {block.items.map((item, iIdx) => {
+                    const isTask = typeof item.checked === 'boolean';
+                    return (
+                      <li key={`${key}-${iIdx}`} className="flex items-start gap-2">
+                        {isTask ? (
+                          <span
+                            aria-hidden="true"
+                            className={`mt-1 w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 border ${
+                              item.checked
+                                ? 'bg-[#203151] border-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:border-[#FFCB15] dark:text-[#121212]'
+                                : 'border-[#203151]/30 dark:border-white/30'
+                            }`}
+                          >
+                            {item.checked && <Check className="w-3 h-3 stroke-[2.5]" />}
+                          </span>
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="mt-2.5 w-1.5 h-1.5 rounded-full bg-[#203151]/45 dark:bg-[#F4F0E8]/45 shrink-0 ml-1 mr-1"
+                          />
+                        )}
+                        <span className={item.checked ? 'line-through opacity-65' : ''}>
+                          {renderInlineMarkdown(item.text, `${key}-${iIdx}`, note)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              );
+            }
+            return (
+              <ul key={key} className="list-disc pl-5 space-y-1">
+                {block.items.map((item, iIdx) => (
+                  <li key={`${key}-${iIdx}`} className="pl-0.5">
+                    {renderInlineMarkdown(item.text, `${key}-${iIdx}`, note)}
+                  </li>
+                ))}
+              </ul>
+            );
+          }
+
+          case 'paragraph':
+            return (
+              <p key={key} className="whitespace-pre-wrap">
+                {renderMultilineInline(block.text, key, note)}
+              </p>
+            );
+        }
+      })}
+    </div>
+  );
+}

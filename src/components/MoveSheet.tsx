@@ -44,7 +44,7 @@ export function MoveSheet({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md max-h-[82vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/10 dark:border-white/10 pb-safe shadow-xl animate-sheet-up"
+        className="w-full sm:max-w-md max-h-[82vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 pb-safe shadow-xl animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="p-5 pb-3 border-b border-[#203151]/10 dark:border-white/10">

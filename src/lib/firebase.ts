@@ -164,6 +164,42 @@ async function ensureNativeSocialLogin(): Promise<void> {
   nativeSocialInitialized = true;
 }
 
+function formatNativeAuthError(err: unknown): Error {
+  if (err && typeof err === 'object') {
+    const e = err as {
+      code?: string;
+      message?: string;
+      errorMessage?: string;
+      data?: unknown;
+      cause?: unknown;
+    };
+    const code = typeof e.code === 'string' && e.code.trim() ? e.code.trim() : '';
+    const message =
+      (typeof e.message === 'string' && e.message.trim()) ||
+      (typeof e.errorMessage === 'string' && e.errorMessage.trim()) ||
+      '';
+    const causeMsg =
+      e.cause instanceof Error
+        ? e.cause.message
+        : typeof e.cause === 'string'
+          ? e.cause
+          : '';
+    const parts: string[] = [];
+    if (code) parts.push(`[${code}]`);
+    if (message) parts.push(message);
+    if (causeMsg && causeMsg !== message) parts.push(`(${causeMsg})`);
+    if (parts.length > 0) {
+      return new Error(parts.join(' '));
+    }
+    try {
+      return new Error(JSON.stringify(err));
+    } catch {
+      return new Error(String(err));
+    }
+  }
+  return new Error(String(err));
+}
+
 /**
  * Initial Google Sign-In strictly limited to ['email', 'profile'] scopes.
  * Does NOT request Google Drive scope until the user explicitly connects Drive.
@@ -176,27 +212,24 @@ export async function signInWithGoogleIdentity(): Promise<User> {
       res = await SocialLogin.login({
         provider: 'google',
         options: {
+          scopes: ['email', 'profile'],
           filterByAuthorizedAccounts: false,
         },
       });
     } catch (err: unknown) {
-      const e = err as { code?: string; message?: string };
-      const code = e?.code || '';
-      const message = e?.message || '';
-      if (code === 'USER_CANCELLED' || /cancelled by user/i.test(message)) {
-        throw new Error(
-          'Google Sign-In was cancelled or rejected by Android Credential Manager. If you did not dismiss the picker, verify the APK signing SHA-1 matches the com.notey Android OAuth client, VITE_GOOGLE_WEB_CLIENT_ID is the Web client ID, and your account is a Test User if consent is in Testing.'
-        );
-      }
-      throw err;
+      throw formatNativeAuthError(err);
     }
     const result = res.result as { idToken?: string | null };
     if (!result?.idToken) {
       throw new Error('Google sign-in did not return an ID token.');
     }
     const credential = GoogleAuthProvider.credential(result.idToken);
-    const signedIn = await signInWithCredential(auth, credential);
-    return signedIn.user;
+    try {
+      const signedIn = await signInWithCredential(auth, credential);
+      return signedIn.user;
+    } catch (err: unknown) {
+      throw formatNativeAuthError(err);
+    }
   }
 
   const provider = new GoogleAuthProvider();

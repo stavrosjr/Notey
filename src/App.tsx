@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import type { User } from 'firebase/auth';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
+  Cloud,
   EyeOff,
   FolderKanban,
   Images,
@@ -86,6 +87,7 @@ import {
   extractAllLinks,
   stripLinksFromText,
 } from './lib/links';
+import { hasCodeBlock } from './lib/markdown';
 import { measureMediaDimensions } from './lib/mediaUtils';
 import {
   consumeStagedPwaShares,
@@ -174,6 +176,10 @@ function NoteyShell() {
   const [isPrivateRevealed, setIsPrivateRevealed] = useState(false);
   const [unlockedNotepadIds, setUnlockedNotepadIds] = useState<Set<string>>(() => new Set());
   const idleTimerRef = useRef<number | null>(null);
+  const streamBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const navHistoryRef = useRef<
+    { tab: ActiveTab; notepadId: string; mobileShowStream: boolean }[]
+  >([]);
   const [migratingLinks, setMigratingLinks] = useState(false);
   const migratedPadsRef = useRef<Set<string>>(new Set());
 
@@ -413,48 +419,63 @@ function NoteyShell() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [settings?.lockOnHide, isPrivateRevealed, unlockedNotepadIds.size, lockNow]);
 
-  // Android back-button modal handling
-  useBackNavigation(() => {
-    if (confirmDelete) {
-      setConfirmDelete(null);
-      return true;
+  // Android & browser system back-button control
+  useBackNavigation(
+    () => {
+      if (confirmDelete) {
+        setConfirmDelete(null);
+        return true;
+      }
+      if (viewerTarget) {
+        setViewerTarget(null);
+        return true;
+      }
+      if (pinModalOpen) {
+        setPinModalOpen(false);
+        return true;
+      }
+      if (moveTargetNote) {
+        setMoveTargetNote(null);
+        return true;
+      }
+      if (notepadEditorOpen) {
+        setNotepadEditorOpen(false);
+        return true;
+      }
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return true;
+      }
+      if (streamBackHandlerRef.current?.()) {
+        return true;
+      }
+      if (inPadSearchOpen) {
+        setInPadSearchOpen(false);
+        setInPadSearchQuery('');
+        return true;
+      }
+      if (mobileShowStream && activeTab === 'notepads') {
+        setMobileShowStream(false);
+        return true;
+      }
+      const prev = navHistoryRef.current.pop();
+      if (prev) {
+        setActiveTab(prev.tab);
+        setActiveNotepadId(prev.notepadId);
+        setMobileShowStream(prev.mobileShowStream);
+        return true;
+      }
+      if (activeTab !== 'holding') {
+        setActiveTab('holding');
+        setActiveNotepadId(HOLDING_AREA_ID);
+        return true;
+      }
+      return false;
+    },
+    {
+      onExitPrompt: () => showToast('Press back again to exit'),
     }
-    if (viewerTarget) {
-      setViewerTarget(null);
-      return true;
-    }
-    if (pinModalOpen) {
-      setPinModalOpen(false);
-      return true;
-    }
-    if (moveTargetNote) {
-      setMoveTargetNote(null);
-      return true;
-    }
-    if (notepadEditorOpen) {
-      setNotepadEditorOpen(false);
-      return true;
-    }
-    if (settingsOpen) {
-      setSettingsOpen(false);
-      return true;
-    }
-    if (inPadSearchOpen) {
-      setInPadSearchOpen(false);
-      setInPadSearchQuery('');
-      return true;
-    }
-    if (mobileShowStream && activeTab === 'notepads') {
-      setMobileShowStream(false);
-      return true;
-    }
-    if (activeTab !== 'holding') {
-      setActiveTab('holding');
-      setActiveNotepadId(HOLDING_AREA_ID);
-      return true;
-    }
-    return false;
-  });
+  );
 
   const refreshQueuedCount = useCallback(async (uid: string) => {
     try {
@@ -514,7 +535,10 @@ function NoteyShell() {
         if (!migratedPadsRef.current.has(pad.id)) {
           migratedPadsRef.current.add(pad.id);
           const bulkNotes = currentNotes.filter(
-            (n) => n.attachments.length === 0 && extractAllLinks(n.text).length >= 2
+            (n) =>
+              n.attachments.length === 0 &&
+              !hasCodeBlock(n.text) &&
+              extractAllLinks(n.text).length >= 2
           );
           if (bulkNotes.length > 0) {
             setMigratingLinks(true);
@@ -736,8 +760,8 @@ function NoteyShell() {
 
       const limitedFiles = files.slice(0, MAX_ATTACHMENTS_PER_NOTE);
 
-      // Mass link paste (2+ URLs, no attachments): split into standalone single-link messages
-      if (limitedFiles.length === 0) {
+      // Mass link paste (2+ URLs, no attachments, no code block): split into standalone single-link messages
+      if (limitedFiles.length === 0 && !hasCodeBlock(text)) {
         const allLinks = extractAllLinks(text);
         if (allLinks.length >= 2) {
           const remainder = stripLinksFromText(text);
@@ -1322,17 +1346,39 @@ function NoteyShell() {
     }
   };
 
+  const pushNavHistory = () => {
+    const history = navHistoryRef.current;
+    const last = history[history.length - 1];
+    if (
+      !last ||
+      last.tab !== activeTab ||
+      last.notepadId !== activeNotepadId ||
+      last.mobileShowStream !== mobileShowStream
+    ) {
+      history.push({ tab: activeTab, notepadId: activeNotepadId, mobileShowStream });
+      if (history.length > 20) history.shift();
+    }
+  };
+
   const selectNotepad = (pad: Notepad) => {
+    const nextTab: ActiveTab = pad.isSystemHolding ? 'holding' : 'notepads';
+    if (nextTab !== activeTab || pad.id !== activeNotepadId || !mobileShowStream) {
+      pushNavHistory();
+    }
     setActiveNotepadId(pad.id);
-    setActiveTab(pad.isSystemHolding ? 'holding' : 'notepads');
+    setActiveTab(nextTab);
     setInPadSearchOpen(false);
     setInPadSearchQuery('');
     setMobileShowStream(true);
   };
 
   const handleSelectTab = (tab: ActiveTab) => {
+    if (tab !== activeTab) {
+      pushNavHistory();
+    }
     setActiveTab(tab);
     if (tab === 'holding') {
+      navHistoryRef.current = [];
       setActiveNotepadId(HOLDING_AREA_ID);
       setMobileShowStream(true);
     } else if (tab === 'notepads') {
@@ -1373,7 +1419,7 @@ function NoteyShell() {
   // Early returns AFTER all hooks.
   if (!authReady) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F7F3EB] dark:bg-[#101828] text-[#203151] dark:text-[#F4F0E8]">
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8]">
         <div className="text-sm font-medium opacity-70">Loading Notey…</div>
       </div>
     );
@@ -1391,33 +1437,68 @@ function NoteyShell() {
 
   if (bootstrapping || !settings || !activeNotepad) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F7F3EB] dark:bg-[#101828] text-[#203151] dark:text-[#F4F0E8]">
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8]">
         <div className="text-sm font-medium opacity-70">Opening Notey…</div>
       </div>
     );
   }
 
-  const showMobileList = activeTab === 'notepads' && !mobileShowStream;
+  const showMobileNotepadsBrowser = activeTab === 'notepads' && !mobileShowStream;
+  const navItems: readonly { id: ActiveTab; label: string; Icon: typeof Inbox }[] = [
+    { id: 'holding', label: 'Holding', Icon: Inbox },
+    { id: 'notepads', label: 'Notepads', Icon: FolderKanban },
+    { id: 'gallery', label: 'Media', Icon: Images },
+    { id: 'search', label: 'Search', Icon: Search },
+  ];
+
+  const renderPadGlyph = (pad: Notepad) =>
+    pad.privacyMode === 'hidden' ? (
+      <EyeOff className="w-4 h-4" />
+    ) : pad.privacyMode === 'locked' ? (
+      <Lock className="w-4 h-4" />
+    ) : (
+      <span className="font-semibold text-xs">
+        {pad.name.slice(0, 1).toUpperCase()}
+      </span>
+    );
+
+  const notepadSections =
+    pinnedNotepads.length > 0
+      ? [
+          { key: 'pinned', title: 'Pinned', items: pinnedNotepads },
+          ...(unpinnedNotepads.length > 0
+            ? [{ key: 'other', title: 'Notepads', items: unpinnedNotepads }]
+            : []),
+        ]
+      : visibleNotepads.length > 0
+        ? [{ key: 'all', title: null, items: visibleNotepads }]
+        : [];
 
   return (
-    <div className="h-[100dvh] w-full flex flex-col lg:flex-row bg-[#F7F3EB] dark:bg-[#101828] text-[#203151] dark:text-[#F4F0E8] pt-safe pl-safe pr-safe overflow-hidden">
-      {/* Desktop Left Sidebar Rail */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-72 xl:w-80 shrink-0 bg-[#FFFDF9] dark:bg-[#172236] border-r border-[#203151]/10 dark:border-white/10">
-        <div className="h-14 px-4 flex items-center justify-between border-b border-[#203151]/10 dark:border-white/10 shrink-0">
-          <div
+    <div className="h-[100dvh] w-full flex flex-col md:flex-row bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8] pt-safe pl-safe pr-safe overflow-hidden">
+      {/* Tablet & Desktop Left Sidebar Rail */}
+      <aside className="hidden md:flex md:flex-col md:w-64 lg:w-72 xl:w-80 shrink-0 bg-[#FFFDF9] dark:bg-[#1E1E1E] border-r border-[#203151]/10 dark:border-white/10">
+        {/* Sidebar Header */}
+        <div className="h-14 px-4 flex items-center justify-between gap-2 border-b border-[#203151]/10 dark:border-white/10 shrink-0">
+          <button
+            type="button"
             {...titleLongPress.handlers}
-            className="flex items-center gap-2.5 cursor-pointer long-press-target"
+            onClick={() => handleSelectTab('holding')}
+            aria-label="Notey home"
+            className="flex items-center gap-2.5 shrink-0 cursor-pointer long-press-target focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#203151] dark:focus-visible:ring-[#FFCB15] rounded-xl py-1 pr-1"
           >
-            <div className="w-8 h-8 rounded-lg bg-[#203151] flex items-center justify-center">
+            <span className="w-8 h-8 rounded-lg bg-[#203151] dark:bg-[#2E2E2E] flex items-center justify-center shrink-0">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <rect x="4" y="3" width="16" height="18" rx="3" stroke="#FFFDF9" strokeWidth="2" />
                 <path d="M8 8h8M8 12h6" stroke="#FFFDF9" strokeWidth="2" strokeLinecap="round" />
                 <circle cx="15.5" cy="16.5" r="2.5" fill="#FFCB15" />
               </svg>
-            </div>
-            <span className="text-lg font-semibold tracking-tight">Notey</span>
-          </div>
-          <div className="flex items-center gap-1">
+            </span>
+            <span className="text-lg font-semibold tracking-tight whitespace-nowrap shrink-0">
+              Notey
+            </span>
+          </button>
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -1425,81 +1506,80 @@ function NoteyShell() {
                 setNotepadEditorOpen(true);
               }}
               aria-label="New notepad"
-              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl hover:bg-[#EFE9DC] dark:hover:bg-white/10"
+              title="New notepad"
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
             >
-              <Plus className="w-5 h-5" />
+              <Plus className="w-[18px] h-[18px]" />
             </button>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="Settings"
-              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl hover:bg-[#EFE9DC] dark:hover:bg-white/10"
+              title="Settings"
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
             >
-              <Settings className="w-4 h-4" />
+              <Settings className="w-[18px] h-[18px]" />
             </button>
           </div>
         </div>
 
-        {/* Utility Nav */}
-        <nav className="p-2.5 space-y-1 border-b border-[#203151]/8 dark:border-white/8">
-          <button
-            type="button"
-            onClick={() => handleSelectTab('holding')}
-            className={`w-full min-h-[42px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
-              activeTab === 'holding'
-                ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#101828]'
-                : 'hover:bg-[#EFE9DC]/70 dark:hover:bg-white/8'
-            }`}
-          >
-            <Inbox className="w-4 h-4 shrink-0" />
-            <span className="truncate">Holding Area</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSelectTab('gallery')}
-            className={`w-full min-h-[42px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
-              activeTab === 'gallery'
-                ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#101828]'
-                : 'hover:bg-[#EFE9DC]/70 dark:hover:bg-white/8'
-            }`}
-          >
-            <Images className="w-4 h-4 shrink-0" />
-            <span className="truncate">Media</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSelectTab('search')}
-            className={`w-full min-h-[42px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
-              activeTab === 'search'
-                ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#101828]'
-                : 'hover:bg-[#EFE9DC]/70 dark:hover:bg-white/8'
-            }`}
-          >
-            <Search className="w-4 h-4 shrink-0" />
-            <span className="truncate">Overall Search</span>
-          </button>
+        {/* Primary Sidebar Navigation */}
+        <nav
+          aria-label="Primary navigation"
+          className="p-2.5 space-y-1 border-b border-[#203151]/10 dark:border-white/10 shrink-0"
+        >
+          {(
+            [
+              { id: 'holding', label: 'Holding Area', Icon: Inbox },
+              { id: 'gallery', label: 'Media', Icon: Images },
+              { id: 'search', label: 'Overall Search', Icon: Search },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleSelectTab(id)}
+                aria-current={active ? 'page' : undefined}
+                className={`w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#121212] font-semibold'
+                    : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC]/70 dark:hover:bg-white/8'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{label}</span>
+              </button>
+            );
+          })}
         </nav>
 
-        {/* Notepad List */}
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-          <div className="px-2 pt-0.5 pb-1 flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[#203151]/55 dark:text-[#F4F0E8]/55">
-              Notepads
-            </span>
+        {/* Sidebar Notepads List */}
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
+          <div className="px-2 pt-0.5 flex items-center justify-between gap-2">
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <span className="text-xs font-semibold text-[#203151]/60 dark:text-[#F4F0E8]/60">
+                Notepads
+              </span>
+              <span className="text-xs text-[#203151]/45 dark:text-[#F4F0E8]/45 tabular-nums">
+                {visibleNotepads.length}
+              </span>
+            </div>
             <div
               role="group"
               aria-label="Notepads layout"
-              className="flex items-center p-0.5 rounded-lg bg-[#EFE9DC] dark:bg-[#101828]"
+              className="flex items-center p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#121212]"
             >
               <button
                 type="button"
                 onClick={() => handleTogglePadsViewMode('list')}
                 aria-label="List view"
                 aria-pressed={padsViewMode === 'list'}
-                className={`min-w-[28px] min-h-[26px] rounded-md flex items-center justify-center transition-colors ${
+                className={`w-7 h-7 rounded-[9px] flex items-center justify-center transition-colors ${
                   padsViewMode === 'list'
-                    ? 'bg-[#FFFDF9] dark:bg-[#273957] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
-                    : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
+                    ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
+                    : 'text-[#203151]/55 dark:text-[#F4F0E8]/55 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
                 }`}
               >
                 <List className="w-3.5 h-3.5" />
@@ -1509,10 +1589,10 @@ function NoteyShell() {
                 onClick={() => handleTogglePadsViewMode('tile')}
                 aria-label="Tile view"
                 aria-pressed={padsViewMode === 'tile'}
-                className={`min-w-[28px] min-h-[26px] rounded-md flex items-center justify-center transition-colors ${
+                className={`w-7 h-7 rounded-[9px] flex items-center justify-center transition-colors ${
                   padsViewMode === 'tile'
-                    ? 'bg-[#FFFDF9] dark:bg-[#273957] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
-                    : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
+                    ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
+                    : 'text-[#203151]/55 dark:text-[#F4F0E8]/55 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
@@ -1526,20 +1606,10 @@ function NoteyShell() {
             </div>
           )}
 
-          {(pinnedNotepads.length > 0
-            ? [
-                { key: 'pinned', title: 'Pinned', items: pinnedNotepads },
-                ...(unpinnedNotepads.length > 0
-                  ? [{ key: 'other', title: 'Notepads', items: unpinnedNotepads }]
-                  : []),
-              ]
-            : visibleNotepads.length > 0
-              ? [{ key: 'all', title: null, items: visibleNotepads }]
-              : []
-          ).map((section) => (
+          {notepadSections.map((section) => (
             <div key={section.key} className="space-y-1">
               {section.title && (
-                <div className="px-2 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#203151]/45 dark:text-[#F4F0E8]/45">
+                <div className="px-2 pb-0.5 text-xs font-medium text-[#203151]/50 dark:text-[#F4F0E8]/50">
                   {section.title}
                 </div>
               )}
@@ -1551,16 +1621,6 @@ function NoteyShell() {
                 {section.items.map((pad) => {
                   const isSelected =
                     activeTab === 'notepads' && activeNotepadId === pad.id;
-                  const renderIcon = () =>
-                    pad.privacyMode === 'hidden' ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : pad.privacyMode === 'locked' ? (
-                      <Lock className="w-4 h-4" />
-                    ) : (
-                      <span className="text-xs font-semibold">
-                        {pad.name.slice(0, 1).toUpperCase()}
-                      </span>
-                    );
 
                   if (padsViewMode === 'tile') {
                     return (
@@ -1577,8 +1637,8 @@ function NoteyShell() {
                         }}
                         className={`group relative rounded-xl p-2.5 flex flex-col gap-2 cursor-pointer transition-colors border ${
                           isSelected
-                            ? 'bg-[#EFE9DC] dark:bg-[#1E2C44] border-[#203151]/20 dark:border-[#FFCB15]/40'
-                            : 'bg-[#F7F3EB]/70 dark:bg-[#101828]/50 border-[#203151]/8 dark:border-white/8 hover:bg-[#EFE9DC]/65 dark:hover:bg-white/8'
+                            ? 'bg-[#EFE9DC] dark:bg-[#2A2A2A] border-[#203151]/20 dark:border-[#FFCB15]/40'
+                            : 'bg-[#F7F3EB]/70 dark:bg-[#121212]/50 border-[#203151]/10 dark:border-white/10 hover:bg-[#EFE9DC]/60 dark:hover:bg-white/8'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-1">
@@ -1586,7 +1646,7 @@ function NoteyShell() {
                             className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white"
                             style={{ backgroundColor: pad.color }}
                           >
-                            {renderIcon()}
+                            {renderPadGlyph(pad)}
                           </span>
                           <button
                             type="button"
@@ -1621,17 +1681,17 @@ function NoteyShell() {
                           selectNotepad(pad);
                         }
                       }}
-                      className={`group w-full min-h-[46px] pl-2.5 pr-1.5 rounded-xl flex items-center gap-2.5 text-left cursor-pointer transition-colors ${
+                      className={`group w-full min-h-[44px] pl-2 pr-1.5 rounded-xl flex items-center gap-2.5 text-left cursor-pointer transition-colors ${
                         isSelected
-                          ? 'bg-[#EFE9DC] dark:bg-[#1E2C44] font-semibold'
-                          : 'hover:bg-[#EFE9DC]/55 dark:hover:bg-white/5'
+                          ? 'bg-[#EFE9DC] dark:bg-[#2A2A2A] font-semibold'
+                          : 'hover:bg-[#EFE9DC]/55 dark:hover:bg-white/6'
                       }`}
                     >
                       <span
                         className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white"
                         style={{ backgroundColor: pad.color }}
                       >
-                        {renderIcon()}
+                        {renderPadGlyph(pad)}
                       </span>
                       <span className="text-sm truncate flex-1">{pad.name}</span>
                       <button
@@ -1641,7 +1701,7 @@ function NoteyShell() {
                           void handleTogglePinNotepad(pad);
                         }}
                         aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
-                        className={`min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                           pad.isPinned
                             ? 'text-[#203151] dark:text-[#FFCB15]'
                             : 'text-[#203151]/30 dark:text-[#F4F0E8]/30 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[#203151]/10 dark:hover:bg-white/10'
@@ -1657,45 +1717,122 @@ function NoteyShell() {
           ))}
         </div>
 
-        {/* Footer actions */}
-        <div className="p-3 border-t border-[#203151]/10 dark:border-white/10 space-y-2 shrink-0">
-          {isPrivateRevealed && (
-            <button
-              type="button"
-              onClick={lockNow}
-              className="w-full min-h-[40px] rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#101828] text-xs font-semibold flex items-center justify-center gap-1.5"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              Lock now
-            </button>
-          )}
-          {!driveConnected && (
-            <button
-              type="button"
-              disabled={driveBusy}
-              onClick={() => void handleConnectDrive()}
-              className="w-full min-h-[40px] rounded-xl bg-[#EFE9DC] dark:bg-[#1E2C44] text-xs font-medium hover:opacity-90 disabled:opacity-50"
-            >
-              {driveBusy
-                ? 'Connecting Drive…'
-                : queuedCount > 0
-                  ? `Connect Drive (${queuedCount} queued)`
-                  : 'Connect Google Drive'}
-            </button>
-          )}
-          {!isOnline && (
-            <div className="text-xs text-center text-[#9E473E] dark:text-[#FFCB15]">
-              Offline — changes cached locally
-            </div>
-          )}
-        </div>
+        {/* Sidebar Footer Actions */}
+        {(isPrivateRevealed || !driveConnected || !isOnline) && (
+          <div className="p-3 border-t border-[#203151]/10 dark:border-white/10 space-y-2 shrink-0">
+            {isPrivateRevealed && (
+              <button
+                type="button"
+                onClick={lockNow}
+                className="w-full h-10 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                Lock now
+              </button>
+            )}
+            {!driveConnected && (
+              <button
+                type="button"
+                disabled={driveBusy}
+                onClick={() => void handleConnectDrive()}
+                className="w-full h-10 rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] text-xs font-medium hover:opacity-90 disabled:opacity-50"
+              >
+                {driveBusy
+                  ? 'Connecting Drive…'
+                  : queuedCount > 0
+                    ? `Connect Drive (${queuedCount} queued)`
+                    : 'Connect Google Drive'}
+              </button>
+            )}
+            {!isOnline && (
+              <div className="text-xs text-center text-[#9E473E] dark:text-[#FFCB15]">
+                Offline — changes cached locally
+              </div>
+            )}
+          </div>
+        )}
       </aside>
+
+      {/* Mobile Top Navigation Bar */}
+      <header className="md:hidden shrink-0 z-30 bg-[#FFFDF9]/95 dark:bg-[#1E1E1E]/95 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
+        <div className="h-14 px-4 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            {...titleLongPress.handlers}
+            onClick={() => handleSelectTab('holding')}
+            className="flex items-center gap-2.5 shrink-0 cursor-pointer long-press-target focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#203151] dark:focus-visible:ring-[#FFCB15] rounded-xl py-1 pr-1"
+            aria-label="Notey home"
+          >
+            <span className="w-8 h-8 rounded-lg bg-[#203151] dark:bg-[#2E2E2E] flex items-center justify-center shrink-0">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="4" y="3" width="16" height="18" rx="3" stroke="#FFFDF9" strokeWidth="2" />
+                <path d="M8 8h8M8 12h6" stroke="#FFFDF9" strokeWidth="2" strokeLinecap="round" />
+                <circle cx="15.5" cy="16.5" r="2.5" fill="#FFCB15" />
+              </svg>
+            </span>
+            <span className="text-lg font-semibold tracking-tight whitespace-nowrap shrink-0">
+              Notey
+            </span>
+          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isPrivateRevealed && (
+              <button
+                type="button"
+                onClick={lockNow}
+                aria-label="Lock now"
+                className="h-9 px-3 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Lock</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Settings"
+              title="Settings"
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#203151] dark:focus-visible:ring-[#FFCB15]"
+            >
+              <Settings className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        <nav
+          aria-label="Primary navigation"
+          className="grid grid-cols-4 border-t border-[#203151]/8 dark:border-white/8"
+        >
+          {navItems.map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleSelectTab(id)}
+                aria-current={active ? 'page' : undefined}
+                className={`relative h-11 px-1 flex items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? 'text-[#203151] dark:text-[#FFCB15] font-semibold'
+                    : 'text-[#203151]/58 dark:text-[#F4F0E8]/58'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{label}</span>
+                {active && (
+                  <span className="absolute bottom-0 left-3 right-3 h-[2px] rounded-full bg-[#203151] dark:bg-[#FFCB15]" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
 
       {/* Main Content Area */}
       <main className="flex-1 min-w-0 min-h-0 flex flex-col">
         {!isOnline && (
-          <div className="lg:hidden shrink-0 px-4 py-1.5 bg-[#FFCB15]/20 text-center text-xs font-medium">
-            Offline — cached notes & local upload queue active
+          <div className="md:hidden shrink-0 px-4 py-1.5 bg-[#FFCB15]/20 dark:bg-[#FFCB15]/15 border-b border-[#203151]/8 dark:border-white/8 text-center text-xs font-medium">
+            Offline — cached notes &amp; local upload queue active
           </div>
         )}
 
@@ -1733,123 +1870,114 @@ function NoteyShell() {
           />
         )}
 
-        {showMobileList && (
-          <div className="flex flex-col h-full bg-[#F7F3EB] dark:bg-[#101828]">
-            <header className="shrink-0 h-14 px-4 flex items-center justify-between bg-[#FFFDF9]/90 dark:bg-[#172236]/90 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
-              <div
-                {...titleLongPress.handlers}
-                className="text-lg font-semibold long-press-target"
-              >
-                Notepads
-              </div>
-              <div className="flex items-center gap-1">
-                {isPrivateRevealed && (
+        {showMobileNotepadsBrowser && (
+          <div className="md:hidden flex flex-col h-full bg-[#F7F3EB] dark:bg-[#121212]">
+            <div className="shrink-0 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
+              <div className="h-[52px] px-4 flex items-center justify-between gap-3">
+                <div className="flex items-baseline gap-2 min-w-0">
+                  <h1 className="text-[15px] font-semibold truncate">Notepads</h1>
+                  <span className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums shrink-0">
+                    {visibleNotepads.length}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <div
+                    role="group"
+                    aria-label="Notepads layout"
+                    className="flex items-center p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#121212]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePadsViewMode('list')}
+                      aria-label="List view"
+                      aria-pressed={padsViewMode === 'list'}
+                      className={`w-8 h-8 rounded-[10px] flex items-center justify-center transition-colors ${
+                        padsViewMode === 'list'
+                          ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
+                          : 'text-[#203151]/55 dark:text-[#F4F0E8]/55 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
+                      }`}
+                    >
+                      <List className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePadsViewMode('tile')}
+                      aria-label="Tile view"
+                      aria-pressed={padsViewMode === 'tile'}
+                      className={`w-8 h-8 rounded-[10px] flex items-center justify-center transition-colors ${
+                        padsViewMode === 'tile'
+                          ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
+                          : 'text-[#203151]/55 dark:text-[#F4F0E8]/55 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
+                      }`}
+                    >
+                      <LayoutGrid className="w-4 h-4" />
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={lockNow}
-                    className="min-h-[38px] px-3 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#101828] text-xs font-semibold mr-1"
+                    onClick={() => {
+                      setEditingNotepad(null);
+                      setNotepadEditorOpen(true);
+                    }}
+                    className="h-9 px-3.5 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap hover:opacity-90 transition-opacity"
                   >
-                    Lock now
-                  </button>
-                )}
-                <div
-                  role="group"
-                  aria-label="Notepads layout"
-                  className="flex items-center p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#101828] mr-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleTogglePadsViewMode('list')}
-                    aria-label="List view"
-                    aria-pressed={padsViewMode === 'list'}
-                    className={`min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center transition-colors ${
-                      padsViewMode === 'list'
-                        ? 'bg-[#FFFDF9] dark:bg-[#273957] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
-                        : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
-                    }`}
-                  >
-                    <List className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTogglePadsViewMode('tile')}
-                    aria-label="Tile view"
-                    aria-pressed={padsViewMode === 'tile'}
-                    className={`min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center transition-colors ${
-                      padsViewMode === 'tile'
-                        ? 'bg-[#FFFDF9] dark:bg-[#273957] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
-                        : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
-                    }`}
-                  >
-                    <LayoutGrid className="w-4 h-4" />
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>New</span>
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingNotepad(null);
-                    setNotepadEditorOpen(true);
-                  }}
-                  aria-label="New notepad"
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-[#EFE9DC] dark:hover:bg-white/10"
-                >
-                  <Plus className="w-5 h-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  aria-label="Settings"
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-[#EFE9DC] dark:hover:bg-white/10"
-                >
-                  <Settings className="w-5 h-5" />
-                </button>
               </div>
-            </header>
-            <div className="flex-1 overflow-y-auto p-3 space-y-4">
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+              {!driveConnected && (
+                <div className="rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Cloud className="w-5 h-5 text-[#203151]/70 dark:text-[#FFCB15] shrink-0" />
+                    <p className="text-sm text-[#203151]/80 dark:text-[#F4F0E8]/80">
+                      {queuedCount > 0
+                        ? `Connect Google Drive to sync ${queuedCount} queued file${queuedCount === 1 ? '' : 's'}.`
+                        : 'Connect Google Drive to sync photos, videos, and files across devices.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={driveBusy}
+                    onClick={() => void handleConnectDrive()}
+                    className="h-9 px-4 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                  >
+                    {driveBusy ? 'Connecting…' : 'Connect Drive'}
+                  </button>
+                </div>
+              )}
+
               {visibleNotepads.length === 0 && (
                 <div className="py-16 text-center px-6">
                   <h2 className="text-base font-semibold">No notepads yet</h2>
-                  <p className="mt-1 text-sm text-[#203151]/60 dark:text-[#F4F0E8]/60">
-                    Tap + above to create your first notepad.
+                  <p className="mt-1.5 text-sm text-[#203151]/65 dark:text-[#F4F0E8]/65">
+                    Create your first notepad to organize notes, links, and files.
                   </p>
                 </div>
               )}
 
-              {(pinnedNotepads.length > 0
-                ? [
-                    { key: 'pinned', title: 'Pinned', items: pinnedNotepads },
-                    ...(unpinnedNotepads.length > 0
-                      ? [{ key: 'other', title: 'All Notepads', items: unpinnedNotepads }]
-                      : []),
-                  ]
-                : visibleNotepads.length > 0
-                  ? [{ key: 'all', title: null, items: visibleNotepads }]
-                  : []
-              ).map((section) => (
-                <div key={section.key} className="space-y-2">
+              {notepadSections.map((section) => (
+                <section key={section.key} className="space-y-2.5">
                   {section.title && (
-                    <div className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[#203151]/50 dark:text-[#F4F0E8]/50">
+                    <h2 className="px-1 text-xs font-semibold text-[#203151]/55 dark:text-[#F4F0E8]/55">
                       {section.title}
-                    </div>
+                    </h2>
                   )}
                   <div
                     className={
-                      padsViewMode === 'tile'
-                        ? 'grid grid-cols-2 gap-2.5'
-                        : 'space-y-2'
+                      padsViewMode === 'tile' ? 'grid grid-cols-2 gap-3' : 'space-y-2'
                     }
                   >
                     {section.items.map((pad) => {
-                      const renderIcon = () =>
-                        pad.privacyMode === 'hidden' ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : pad.privacyMode === 'locked' ? (
-                          <Lock className="w-4 h-4" />
-                        ) : (
-                          <span className="font-semibold text-sm">
-                            {pad.name.slice(0, 1).toUpperCase()}
-                          </span>
-                        );
+                      const privacyLabel =
+                        pad.privacyMode === 'hidden'
+                          ? 'Hidden'
+                          : pad.privacyMode === 'locked'
+                            ? 'Locked'
+                            : null;
 
                       if (padsViewMode === 'tile') {
                         return (
@@ -1864,14 +1992,14 @@ function NoteyShell() {
                                 selectNotepad(pad);
                               }
                             }}
-                            className="rounded-2xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/8 dark:border-white/8 p-3.5 flex flex-col gap-3 min-h-[108px] cursor-pointer active:scale-[0.99] transition-transform"
+                            className="rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 hover:bg-[#EFE9DC]/45 dark:hover:bg-[#2A2A2A] p-4 flex flex-col gap-3 min-h-[112px] cursor-pointer transition-colors"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <span
                                 className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white"
                                 style={{ backgroundColor: pad.color }}
                               >
-                                {renderIcon()}
+                                {renderPadGlyph(pad)}
                               </span>
                               <button
                                 type="button"
@@ -1880,7 +2008,7 @@ function NoteyShell() {
                                   void handleTogglePinNotepad(pad);
                                 }}
                                 aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
-                                className={`min-w-[36px] min-h-[36px] -mr-1.5 -mt-1.5 rounded-xl flex items-center justify-center transition-colors ${
+                                className={`w-9 h-9 -mr-1.5 -mt-1.5 rounded-xl flex items-center justify-center transition-colors ${
                                   pad.isPinned
                                     ? 'text-[#203151] dark:text-[#FFCB15] bg-[#203151]/8 dark:bg-[#FFCB15]/14'
                                     : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
@@ -1891,6 +2019,11 @@ function NoteyShell() {
                             </div>
                             <div className="min-w-0 mt-auto">
                               <div className="text-[15px] font-semibold truncate">{pad.name}</div>
+                              {privacyLabel && (
+                                <div className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 mt-0.5">
+                                  {privacyLabel}
+                                </div>
+                              )}
                             </div>
                           </div>
                         );
@@ -1908,16 +2041,21 @@ function NoteyShell() {
                               selectNotepad(pad);
                             }
                           }}
-                          className="w-full min-h-[60px] pl-4 pr-2 rounded-2xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/8 dark:border-white/8 flex items-center gap-3 text-left cursor-pointer active:scale-[0.99] transition-transform"
+                          className="w-full min-h-[60px] pl-4 pr-2 rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 hover:bg-[#EFE9DC]/45 dark:hover:bg-[#2A2A2A] flex items-center gap-3 text-left cursor-pointer transition-colors"
                         >
                           <span
                             className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white"
                             style={{ backgroundColor: pad.color }}
                           >
-                            {renderIcon()}
+                            {renderPadGlyph(pad)}
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="text-[15px] font-semibold truncate">{pad.name}</div>
+                            {privacyLabel && (
+                              <div className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55">
+                                {privacyLabel}
+                              </div>
+                            )}
                           </div>
                           <button
                             type="button"
@@ -1926,9 +2064,9 @@ function NoteyShell() {
                               void handleTogglePinNotepad(pad);
                             }}
                             aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
-                            className={`min-w-[42px] min-h-[42px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                               pad.isPinned
-                                ? 'text-[#203151] dark:text-[#FFCB15]'
+                                ? 'text-[#203151] dark:text-[#FFCB15] bg-[#203151]/8 dark:bg-[#FFCB15]/14'
                                 : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
                             }`}
                           >
@@ -1938,29 +2076,34 @@ function NoteyShell() {
                       );
                     })}
                   </div>
-                </div>
+                </section>
               ))}
             </div>
           </div>
         )}
 
-        {(activeTab === 'holding' || (activeTab === 'notepads' && !showMobileList)) && (
-          <NotepadStream
-            notepad={activeNotepad}
-            notes={notes}
+        {(activeTab === 'holding' || activeTab === 'notepads') && (
+          <div
+            className={
+              showMobileNotepadsBrowser
+                ? 'hidden md:flex flex-1 min-h-0 flex-col'
+                : 'flex flex-1 min-h-0 flex-col'
+            }
+          >
+            <NotepadStream
+              notepad={activeNotepad}
+              notes={notes}
             loading={notesLoading}
             hasMore={notesHasMore}
             loadingMore={loadingMoreNotes}
             isUnlocked={isNotepadUnlocked(activeNotepad)}
-            isPrivateRevealed={isPrivateRevealed}
             driveConnected={driveConnected}
             uploadProgress={uploadProgress}
             searchOpen={inPadSearchOpen}
             searchQuery={inPadSearchQuery}
             onToggleSearch={setInPadSearchOpen}
             onSearchQueryChange={setInPadSearchQuery}
-            onBackMobile={activeTab === 'notepads' ? () => setMobileShowStream(false) : undefined}
-            onLongPressHeader={openRevealPinPrompt}
+            onBack={activeTab === 'notepads' ? () => setMobileShowStream(false) : undefined}
             onRequestUnlock={() => {
               if (!hasPinConfigured) {
                 setPendingPinIntent({ kind: 'setup_pin' });
@@ -1972,8 +2115,6 @@ function NoteyShell() {
               setPinModalError(null);
               setPinModalOpen(true);
             }}
-            onLockNow={lockNow}
-            onOpenSettings={() => setSettingsOpen(true)}
             onEditNotepad={() => {
               setEditingNotepad(activeNotepad);
               setNotepadEditorOpen(true);
@@ -1998,47 +2139,17 @@ function NoteyShell() {
             onOpenAttachment={(note, attachment) => setViewerTarget({ note, attachment })}
             onRetryQueue={() => void flushMediaQueue()}
             migratingLinks={migratingLinks}
-          />
+              backHandlerRef={streamBackHandlerRef}
+            />
+          </div>
         )}
       </main>
-
-      {/* Mobile Bottom Tab Bar */}
-      <nav
-        aria-label="Primary navigation"
-        className="lg:hidden shrink-0 grid grid-cols-4 h-16 pb-safe bg-[#FFFDF9]/95 dark:bg-[#172236]/95 backdrop-blur-md border-t border-[#203151]/10 dark:border-white/10"
-      >
-        {(
-          [
-            { id: 'holding', label: 'Holding', Icon: Inbox },
-            { id: 'notepads', label: 'Notepads', Icon: FolderKanban },
-            { id: 'gallery', label: 'Media', Icon: Images },
-            { id: 'search', label: 'Search', Icon: Search },
-          ] as const
-        ).map(({ id, label, Icon }) => {
-          const active = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => handleSelectTab(id)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
-                active
-                  ? 'text-[#203151] dark:text-[#FFCB15]'
-                  : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
-              }`}
-            >
-              <Icon className="w-5 h-5" />
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </nav>
 
       {/* Toast */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#101828] px-4 py-2.5 text-sm font-medium shadow-lg whitespace-nowrap max-w-[92vw] truncate animate-sheet-up"
+          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] px-4 py-2.5 text-sm font-medium shadow-lg whitespace-nowrap max-w-[92vw] truncate animate-sheet-up"
         >
           {toast}
         </div>

@@ -32,7 +32,7 @@ export function ConfirmModal({
       onClick={onCancel}
     >
       <div
-        className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/10 dark:border-white/10 p-6 shadow-xl animate-sheet-up"
+        className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-6 shadow-xl animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -67,7 +67,7 @@ export function ConfirmModal({
             className={`min-h-[44px] px-5 rounded-xl text-sm font-medium whitespace-nowrap disabled:opacity-50 transition-opacity ${
               destructive
                 ? 'bg-[#9E473E] text-white hover:bg-[#893A32]'
-                : 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#101828]'
+                : 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#121212]'
             }`}
           >
             {busy ? 'Working…' : confirmLabel}

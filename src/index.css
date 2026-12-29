@@ -7,12 +7,12 @@
   --color-oat: #efe9dc;
   --color-paper: #fffdf9;
   --color-navy: #203151;
-  --color-navy-soft: #31476f;
+  --color-navy-soft: #3A3A3A;
   --color-gold: #ffcb15;
   --color-gold-deep: #d9a700;
-  --color-ink: #101828;
-  --color-ink-surface: #172236;
-  --color-ink-elevated: #1e2c44;
+  --color-ink: #121212;
+  --color-ink-surface: #1E1E1E;
+  --color-ink-elevated: #2A2A2A;
   --color-chalk: #f4f0e8;
 }
 
@@ -90,3 +90,126 @@
     animation: none;
   }
 }
+
+/* Syntax highlighting tokens (light mode — warm linen code well) */
+.notey-code .hljs-comment,
+.notey-code .hljs-quote {
+  color: #6b655c;
+  font-style: italic;
+}
+
+.notey-code .hljs-keyword,
+.notey-code .hljs-selector-tag,
+.notey-code .hljs-subst,
+.notey-code .hljs-meta {
+  color: #203151;
+  font-weight: 600;
+}
+
+.notey-code .hljs-string,
+.notey-code .hljs-regexp,
+.notey-code .hljs-addition,
+.notey-code .hljs-attribute {
+  color: #2b6353;
+}
+
+.notey-code .hljs-number,
+.notey-code .hljs-literal,
+.notey-code .hljs-boolean,
+.notey-code .hljs-symbol,
+.notey-code .hljs-bullet {
+  color: #8f3b32;
+}
+
+.notey-code .hljs-title,
+.notey-code .hljs-section,
+.notey-code .hljs-selector-id,
+.notey-code .hljs-function,
+.notey-code .hljs-type,
+.notey-code .hljs-built_in {
+  color: #24507a;
+}
+
+.notey-code .hljs-attr,
+.notey-code .hljs-variable,
+.notey-code .hljs-template-variable,
+.notey-code .hljs-name,
+.notey-code .hljs-tag,
+.notey-code .hljs-selector-class {
+  color: #875718;
+}
+
+.notey-code .hljs-deletion {
+  color: #9e473e;
+}
+
+.notey-code .hljs-emphasis {
+  font-style: italic;
+}
+
+.notey-code .hljs-strong {
+  font-weight: 700;
+}
+
+/* Syntax highlighting tokens (dark mode — neutral dark grey code well) */
+.dark .notey-code .hljs-comment,
+.dark .notey-code .hljs-quote {
+  color: #8b8b8b;
+  font-style: italic;
+}
+
+.dark .notey-code .hljs-keyword,
+.dark .notey-code .hljs-selector-tag,
+.dark .notey-code .hljs-subst,
+.dark .notey-code .hljs-meta {
+  color: #f4c855;
+  font-weight: 500;
+}
+
+.dark .notey-code .hljs-string,
+.dark .notey-code .hljs-regexp,
+.dark .notey-code .hljs-addition,
+.dark .notey-code .hljs-attribute {
+  color: #86c9a8;
+}
+
+.dark .notey-code .hljs-number,
+.dark .notey-code .hljs-literal,
+.dark .notey-code .hljs-boolean,
+.dark .notey-code .hljs-symbol,
+.dark .notey-code .hljs-bullet {
+  color: #f0a193;
+}
+
+.dark .notey-code .hljs-title,
+.dark .notey-code .hljs-section,
+.dark .notey-code .hljs-selector-id,
+.dark .notey-code .hljs-function,
+.dark .notey-code .hljs-type,
+.dark .notey-code .hljs-built_in {
+  color: #8cc2f2;
+}
+
+.dark .notey-code .hljs-attr,
+.dark .notey-code .hljs-variable,
+.dark .notey-code .hljs-template-variable,
+.dark .notey-code .hljs-name,
+.dark .notey-code .hljs-tag,
+.dark .notey-code .hljs-selector-class {
+  color: #e6bf86;
+}
+
+.dark .notey-code .hljs-deletion {
+  color: #f7a49b;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+

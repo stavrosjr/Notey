@@ -82,7 +82,7 @@ export function NotepadEditorModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/10 dark:border-white/10 p-6 pb-safe shadow-xl animate-sheet-up"
+        className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] shadow-xl animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="w-10 h-1 rounded-full bg-[#203151]/15 dark:bg-white/20 mx-auto mb-3 sm:hidden" />
@@ -112,7 +112,7 @@ export function NotepadEditorModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Work Links, Receipts, Journal"
-              className="w-full min-h-[46px] rounded-xl bg-[#F7F3EB] dark:bg-[#101828] border border-[#203151]/15 dark:border-white/15 px-3.5 text-[15px] focus:outline-none focus:ring-2 focus:ring-[#203151] dark:focus:ring-[#FFCB15]"
+              className="w-full min-h-[44px] rounded-xl bg-[#F7F3EB] dark:bg-[#121212] border border-[#203151]/12 dark:border-white/12 px-3.5 text-[15px] focus:outline-none focus:ring-2 focus:ring-[#203151]/35 dark:focus:ring-[#FFCB15]/60"
             />
           </div>
 
@@ -127,7 +127,7 @@ export function NotepadEditorModal({
                   aria-label={`Choose colour ${swatch}`}
                   className={`w-10 h-10 rounded-full transition-transform ${
                     color === swatch
-                      ? 'ring-2 ring-offset-2 ring-[#203151] dark:ring-[#FFCB15] dark:ring-offset-[#172236] scale-105'
+                      ? 'ring-2 ring-offset-2 ring-[#203151] dark:ring-[#FFCB15] dark:ring-offset-[#1E1E1E] scale-105'
                       : 'hover:scale-105'
                   }`}
                   style={{ backgroundColor: swatch }}
@@ -148,7 +148,7 @@ export function NotepadEditorModal({
                     className={`w-full text-left px-3.5 py-3 rounded-xl border transition-colors ${
                       privacyMode === opt.id
                         ? 'bg-[#203151]/8 dark:bg-[#FFCB15]/12 border-[#203151] dark:border-[#FFCB15]'
-                        : 'bg-transparent border-[#203151]/12 dark:border-white/12 hover:bg-[#EFE9DC]/50 dark:hover:bg-white/5'
+                        : 'bg-transparent border-[#203151]/10 dark:border-white/10 hover:bg-[#EFE9DC]/50 dark:hover:bg-white/5'
                     }`}
                   >
                     <div className="text-sm font-semibold">{opt.label}</div>
@@ -179,7 +179,7 @@ export function NotepadEditorModal({
             <button
               type="submit"
               disabled={busy}
-              className="min-h-[44px] px-5 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#101828] text-sm font-semibold whitespace-nowrap disabled:opacity-50"
+              className="min-h-[44px] px-5 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-sm font-semibold whitespace-nowrap disabled:opacity-50"
             >
               {busy ? 'Saving…' : editingNotepad ? 'Save changes' : 'Create notepad'}
             </button>

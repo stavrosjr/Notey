@@ -58,7 +58,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/10 dark:border-white/10 p-6 pb-safe shadow-xl animate-sheet-up"
+        className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] shadow-xl animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="w-10 h-1 rounded-full bg-[#203151]/15 dark:bg-white/20 mx-auto mb-3 sm:hidden" />
@@ -78,7 +78,7 @@ export function SettingsModal({
           {/* Google Drive */}
           <section className="space-y-2.5">
             <h3 className="text-sm font-semibold">Google Drive</h3>
-            <div className="rounded-2xl bg-[#F7F3EB] dark:bg-[#101828] p-4 space-y-3">
+            <div className="rounded-2xl bg-[#F7F3EB] dark:bg-[#121212] border border-[#203151]/8 dark:border-white/8 p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {driveConnected ? (
@@ -108,7 +108,7 @@ export function SettingsModal({
                     type="button"
                     disabled={driveBusy}
                     onClick={onConnectDrive}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#101828] text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                    className="min-h-[40px] px-3.5 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold whitespace-nowrap disabled:opacity-50"
                   >
                     {driveBusy ? 'Connecting…' : 'Connect Drive'}
                   </button>
@@ -124,7 +124,7 @@ export function SettingsModal({
                     type="button"
                     disabled={!driveConnected || flushingQueue}
                     onClick={onFlushQueue}
-                    className="min-h-[36px] px-3 rounded-lg bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#101828] text-xs font-medium flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
+                    className="min-h-[36px] px-3 rounded-lg bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-medium flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${flushingQueue ? 'animate-spin' : ''}`} />
                     {flushingQueue ? 'Uploading…' : 'Upload now'}
@@ -137,7 +137,7 @@ export function SettingsModal({
           {/* Privacy & PIN */}
           <section className="space-y-3">
             <h3 className="text-sm font-semibold">Lock</h3>
-            <div className="rounded-2xl bg-[#F7F3EB] dark:bg-[#101828] p-4 space-y-4">
+            <div className="rounded-2xl bg-[#F7F3EB] dark:bg-[#121212] border border-[#203151]/8 dark:border-white/8 p-4 space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <Shield className="w-4 h-4 text-[#203151]/70 dark:text-[#FFCB15]" />
@@ -163,16 +163,16 @@ export function SettingsModal({
                 <div className="text-xs font-medium text-[#203151]/75 dark:text-[#F4F0E8]/75 mb-1.5">
                   Auto-lock timer
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#EFE9DC] dark:bg-[#172236]">
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#1E1E1E]">
                   {([1, 5, 15] as AutoLockMinutes[]).map((m) => (
                     <button
                       key={m}
                       type="button"
                       onClick={() => onChangeAutoLock(m)}
-                      className={`min-h-[38px] rounded-lg text-xs font-medium tabular-nums transition-colors ${
+                      className={`h-9 rounded-[10px] text-xs font-medium tabular-nums transition-colors ${
                         settings.autoLockMinutes === m
-                          ? 'bg-[#FFFDF9] dark:bg-[#273957] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
-                          : 'text-[#203151]/65 dark:text-[#F4F0E8]/65'
+                          ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] font-semibold shadow-sm'
+                          : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
                       }`}
                     >
                       {m} min
@@ -195,7 +195,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={onLockNow}
-                  className="w-full min-h-[44px] rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#101828] text-sm font-semibold flex items-center justify-center gap-2"
+                  className="w-full min-h-[44px] rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-sm font-semibold flex items-center justify-center gap-2"
                 >
                   <Lock className="w-4 h-4" />
                   Lock now
@@ -207,16 +207,16 @@ export function SettingsModal({
           {/* Appearance */}
           <section className="space-y-2.5">
             <h3 className="text-sm font-semibold">Appearance</h3>
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#EFE9DC] dark:bg-[#101828]">
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#121212]">
               {(['light', 'dark', 'system'] as ThemePreference[]).map((pref) => (
                 <button
                   key={pref}
                   type="button"
                   onClick={() => onChangeTheme(pref)}
-                  className={`min-h-[40px] rounded-lg text-xs font-medium capitalize transition-colors ${
+                  className={`h-9 rounded-[10px] text-xs font-medium capitalize transition-colors ${
                     settings.themePreference === pref
-                      ? 'bg-[#FFFDF9] dark:bg-[#273957] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
-                      : 'text-[#203151]/65 dark:text-[#F4F0E8]/65'
+                      ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] font-semibold shadow-sm'
+                      : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
                   }`}
                 >
                   {pref}

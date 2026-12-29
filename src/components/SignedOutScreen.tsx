@@ -8,11 +8,11 @@ interface SignedOutScreenProps {
 
 export function SignedOutScreen({ onSignIn, isSigningIn, notice }: SignedOutScreenProps) {
   return (
-    <div className="min-h-screen w-full bg-[#F7F3EB] dark:bg-[#101828] text-[#203151] dark:text-[#F4F0E8] flex items-center justify-center p-6 pt-safe pb-safe">
+    <div className="min-h-screen w-full bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8] flex items-center justify-center p-6 pt-safe pb-safe">
       <div className="w-full max-w-lg">
-        <div className="rounded-3xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/10 dark:border-white/10 p-8 sm:p-10 shadow-sm">
+        <div className="rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-8 sm:p-10 shadow-sm">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-[#203151] flex items-center justify-center shrink-0">
+            <div className="w-12 h-12 rounded-2xl bg-[#203151] dark:bg-[#333333] flex items-center justify-center shrink-0">
               <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <rect x="4" y="3" width="16" height="18" rx="3" stroke="#FFFDF9" strokeWidth="2" />
                 <path d="M8 8h8M8 12h6" stroke="#FFFDF9" strokeWidth="2" strokeLinecap="round" />
@@ -59,7 +59,7 @@ export function SignedOutScreen({ onSignIn, isSigningIn, notice }: SignedOutScre
             type="button"
             onClick={onSignIn}
             disabled={isSigningIn}
-            className="mt-7 w-full min-h-[48px] rounded-xl bg-[#FFFDF9] dark:bg-[#1E2C44] border border-[#203151]/20 dark:border-white/20 px-5 py-3 flex items-center justify-center gap-3 text-[15px] font-medium text-[#203151] dark:text-[#F4F0E8] hover:bg-[#EFE9DC]/60 dark:hover:bg-[#253652] transition-colors disabled:opacity-60 cursor-pointer"
+            className="mt-7 w-full min-h-[48px] rounded-xl bg-[#FFFDF9] dark:bg-[#2A2A2A] border border-[#203151]/20 dark:border-white/20 px-5 py-3 flex items-center justify-center gap-3 text-[15px] font-medium text-[#203151] dark:text-[#F4F0E8] hover:bg-[#EFE9DC]/60 dark:hover:bg-[#323232] transition-colors disabled:opacity-60 cursor-pointer"
           >
             <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
               <path

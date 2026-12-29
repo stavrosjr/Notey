@@ -104,7 +104,7 @@ export function MediaViewerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-[#0A101B]/95 text-[#F4F0E8] pt-safe pb-safe animate-fade-in"
+      className="fixed inset-0 z-50 flex flex-col bg-[#0A0A0A]/95 text-[#F4F0E8] pt-safe pb-safe animate-fade-in"
       role="dialog"
       aria-modal="true"
     >
@@ -168,7 +168,7 @@ export function MediaViewerModal({
               <button
                 type="button"
                 onClick={onConnectDrive}
-                className="min-h-[44px] px-5 rounded-xl bg-[#FFCB15] text-[#101828] text-sm font-semibold"
+                className="min-h-[44px] px-5 rounded-xl bg-[#FFCB15] text-[#121212] text-sm font-semibold"
               >
                 Connect Google Drive
               </button>
@@ -208,7 +208,7 @@ export function MediaViewerModal({
             <button
               type="button"
               onClick={() => void handleDownload()}
-              className="min-h-[44px] px-5 rounded-xl bg-[#FFCB15] text-[#101828] text-sm font-semibold"
+              className="min-h-[44px] px-5 rounded-xl bg-[#FFCB15] text-[#121212] text-sm font-semibold"
             >
               Download file
             </button>

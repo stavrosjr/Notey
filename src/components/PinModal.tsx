@@ -126,11 +126,11 @@ export function PinModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xs rounded-3xl bg-[#FFFDF9] dark:bg-[#172236] border border-[#203151]/10 dark:border-white/10 p-6 shadow-xl animate-sheet-up"
+        className="w-full max-w-xs rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-6 shadow-xl animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-2">
-          <div className="w-10 h-10 rounded-xl bg-[#EFE9DC] dark:bg-[#1E2C44] flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] flex items-center justify-center">
             <Lock className="w-5 h-5 text-[#203151] dark:text-[#FFCB15]" />
           </div>
           <button
@@ -171,7 +171,7 @@ export function PinModal({
               key={d}
               type="button"
               onClick={() => appendDigit(d)}
-              className="min-h-[52px] rounded-2xl bg-[#EFE9DC]/70 dark:bg-[#1E2C44] text-lg font-semibold tabular-nums hover:bg-[#EFE9DC] dark:hover:bg-[#273957] active:scale-95 transition-transform"
+              className="min-h-[52px] rounded-2xl bg-[#EFE9DC]/70 dark:bg-[#2A2A2A] text-lg font-semibold tabular-nums hover:bg-[#EFE9DC] dark:hover:bg-[#363636] active:scale-95 transition-transform"
             >
               {d}
             </button>
@@ -187,7 +187,7 @@ export function PinModal({
           <button
             type="button"
             onClick={() => appendDigit('0')}
-            className="min-h-[52px] rounded-2xl bg-[#EFE9DC]/70 dark:bg-[#1E2C44] text-lg font-semibold tabular-nums hover:bg-[#EFE9DC] dark:hover:bg-[#273957] active:scale-95 transition-transform"
+            className="min-h-[52px] rounded-2xl bg-[#EFE9DC]/70 dark:bg-[#2A2A2A] text-lg font-semibold tabular-nums hover:bg-[#EFE9DC] dark:hover:bg-[#363636] active:scale-95 transition-transform"
           >
             0
           </button>
@@ -195,7 +195,7 @@ export function PinModal({
             type="button"
             disabled={busy || pin.length < PIN_MIN}
             onClick={() => handleConfirm(pin)}
-            className="min-h-[52px] rounded-2xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#101828] text-sm font-semibold disabled:opacity-40 active:scale-95 transition-transform"
+            className="min-h-[52px] rounded-2xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-sm font-semibold disabled:opacity-40 active:scale-95 transition-transform"
           >
             {busy ? '…' : mode === 'setup' && firstPin === null ? 'Next' : 'OK'}
           </button>
