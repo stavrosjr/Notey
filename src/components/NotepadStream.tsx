@@ -33,6 +33,7 @@ import {
   analyzeNotepadLinks,
   isLinkFlaggedDead,
   isStandaloneLinkNote,
+  toSafeHref,
 } from '../lib/links';
 import {
   applyMarkdownFormat,
@@ -441,9 +442,9 @@ export function NotepadStream({
     window.setTimeout(() => setCopiedId((prev) => (prev === note.id ? null : prev)), 1500);
   };
 
-  const handleCopyDailyGroup = (groupKey: string, urls: string[]) => {
-    if (urls.length === 0) return;
-    void navigator.clipboard?.writeText(urls.join('\n'));
+  const handleCopyDailyGroup = (groupKey: string, texts: string[]) => {
+    if (texts.length === 0) return;
+    void navigator.clipboard?.writeText(texts.join('\n'));
     const key = `daily-${groupKey}`;
     setCopiedId(key);
     window.setTimeout(() => setCopiedId((prev) => (prev === key ? null : prev)), 1500);
@@ -1281,17 +1282,38 @@ export function NotepadStream({
                     )}
 
                     {dateGroups.map((group) => {
-                      const standaloneEntries =
-                        linkViewMode === 'daily'
-                          ? group.items
-                              .map((note) => ({ note, info: isStandaloneLinkNote(note) }))
-                              .filter((x) => x.info.isLinkOnly && x.info.url && x.info.href)
-                          : [];
-                      const dailyLinkNoteIds = new Set(standaloneEntries.map((x) => x.note.id));
-                      const itemsToRender =
-                        linkViewMode === 'daily'
-                          ? group.items.filter((n) => !dailyLinkNoteIds.has(n.id))
-                          : group.items;
+                      const singleNote = group.items.length === 1 ? group.items[0] : null;
+                      const singleStandalone = singleNote ? isStandaloneLinkNote(singleNote) : null;
+                      const renderAsCombinedDailyCard =
+                        linkViewMode === 'daily' &&
+                        group.items.length > 0 &&
+                        (group.items.length > 1 ||
+                          Boolean(
+                            singleStandalone?.isLinkOnly &&
+                              singleStandalone.url &&
+                              singleStandalone.href
+                          ));
+
+                      const groupNotes = group.items;
+                      const allStandaloneLinks =
+                        renderAsCombinedDailyCard &&
+                        groupNotes.every((n) => {
+                          const info = isStandaloneLinkNote(n);
+                          return info.isLinkOnly && Boolean(info.url) && Boolean(info.href);
+                        });
+                      const groupLinkEntries = renderAsCombinedDailyCard
+                        ? groupNotes.flatMap((note) => {
+                            const info = isStandaloneLinkNote(note);
+                            if (info.isLinkOnly && info.url) {
+                              return [{ note, url: info.url }];
+                            }
+                            return note.links.map((url) => ({ note, url }));
+                          })
+                        : [];
+                      const copyableTexts = renderAsCombinedDailyCard
+                        ? groupNotes.map((n) => n.text.trim()).filter(Boolean)
+                        : [];
+                      const itemWord = allStandaloneLinks ? 'link' : 'item';
 
                       return (
                         <section key={group.dateKey} className="max-w-3xl mx-auto space-y-2.5">
@@ -1301,36 +1323,134 @@ export function NotepadStream({
                             </h2>
                           </div>
 
-                          {linkViewMode === 'daily' && standaloneEntries.length > 0 && (
+                          {renderAsCombinedDailyCard ? (
                             <article className="rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/8 dark:border-white/8 divide-y divide-[#203151]/8 dark:divide-white/8 shadow-[0_1px_2px_rgba(32,49,81,0.04)] overflow-hidden">
-                              {standaloneEntries.map(({ note, info }) => {
-                                const url = info.url!;
-                                const href = info.href!;
-                                const isDead = isLinkFlaggedDead(note, url);
-                                const isDup = duplicateNoteIds.has(note.id);
+                              {groupNotes.map((note) => {
+                                const info = isStandaloneLinkNote(note);
                                 const isImportant = Boolean(note.isImportant);
+                                const isDup = duplicateNoteIds.has(note.id);
+
+                                if (info.isLinkOnly && info.url && info.href) {
+                                  const url = info.url;
+                                  const href = info.href;
+                                  const isDead = isLinkFlaggedDead(note, url);
+                                  return (
+                                    <div
+                                      key={note.id}
+                                      className={`px-4 py-2.5 space-y-1 ${
+                                        isImportant
+                                          ? 'bg-[#B87D2B]/[0.05] dark:bg-[#FFCB15]/[0.05]'
+                                          : ''
+                                      } ${isDead ? 'opacity-65' : ''}`}
+                                    >
+                                      <a
+                                        href={href}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className={`block text-[14px] leading-snug underline underline-offset-2 break-all ${
+                                          isDead
+                                            ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
+                                            : 'text-[#2E5A88] dark:text-[#8BB8E8]'
+                                        }`}
+                                      >
+                                        {url}
+                                      </a>
+                                      {(isImportant || isDead || isDup) && (
+                                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
+                                          {isImportant && (
+                                            <span className="inline-flex items-center gap-1 text-[#B87D2B] dark:text-[#FFCB15]">
+                                              <Star className="w-3 h-3 fill-current shrink-0" />
+                                              <span>Important</span>
+                                            </span>
+                                          )}
+                                          {isImportant && (isDead || isDup) && (
+                                            <span
+                                              aria-hidden="true"
+                                              className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
+                                            >
+                                              ·
+                                            </span>
+                                          )}
+                                          {isDead && (
+                                            <span className="text-[#9E473E] dark:text-[#F7A49B]">
+                                              Dead
+                                            </span>
+                                          )}
+                                          {isDead && isDup && (
+                                            <span
+                                              aria-hidden="true"
+                                              className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
+                                            >
+                                              ·
+                                            </span>
+                                          )}
+                                          {isDup && (
+                                            <span className="text-[#8C5B18] dark:text-[#F3CF94]">
+                                              Duplicate
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                }
+
+                                const hasDeadLink = note.links.some((url) =>
+                                  isLinkFlaggedDead(note, url)
+                                );
                                 return (
                                   <div
                                     key={note.id}
-                                    className={`px-4 py-2.5 space-y-1 ${
+                                    className={`px-4 py-3 space-y-2 ${
                                       isImportant
                                         ? 'bg-[#B87D2B]/[0.05] dark:bg-[#FFCB15]/[0.05]'
                                         : ''
-                                    } ${isDead ? 'opacity-65' : ''}`}
+                                    }`}
                                   >
-                                    <a
-                                      href={href}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className={`block text-[14px] leading-snug underline underline-offset-2 break-all ${
-                                        isDead
-                                          ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
-                                          : 'text-[#2E5A88] dark:text-[#8BB8E8]'
-                                      }`}
-                                    >
-                                      {url}
-                                    </a>
-                                    {(isImportant || isDead || isDup) && (
+                                    {note.attachments.length > 0 && (
+                                      <div className="space-y-2">
+                                        {note.attachments.map((att) => (
+                                          <AttachmentCard
+                                            key={att.id}
+                                            attachment={att}
+                                            driveConnected={driveConnected}
+                                            uploadProgress={
+                                              att.localQueueId
+                                                ? uploadProgress[att.localQueueId]
+                                                : undefined
+                                            }
+                                            onOpen={(a) => onOpenAttachment(note, a)}
+                                            onRetryQueue={onRetryQueue}
+                                          />
+                                        ))}
+                                      </div>
+                                    )}
+                                    {note.text && renderRichText(note.text, note)}
+                                    {note.links.length > 0 && !note.text && (
+                                      <div className="space-y-1">
+                                        {note.links.map((url) => {
+                                          const dead = isLinkFlaggedDead(note, url);
+                                          const safeHref = toSafeHref(url);
+                                          if (!safeHref) return null;
+                                          return (
+                                            <a
+                                              key={url}
+                                              href={safeHref}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className={`block text-sm underline underline-offset-2 break-all ${
+                                                dead
+                                                  ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
+                                                  : 'text-[#2E5A88] dark:text-[#8BB8E8]'
+                                              }`}
+                                            >
+                                              {url}
+                                            </a>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                    {(isImportant || hasDeadLink || isDup) && (
                                       <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
                                         {isImportant && (
                                           <span className="inline-flex items-center gap-1 text-[#B87D2B] dark:text-[#FFCB15]">
@@ -1338,7 +1458,7 @@ export function NotepadStream({
                                             <span>Important</span>
                                           </span>
                                         )}
-                                        {isImportant && (isDead || isDup) && (
+                                        {isImportant && (hasDeadLink || isDup) && (
                                           <span
                                             aria-hidden="true"
                                             className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
@@ -1346,12 +1466,12 @@ export function NotepadStream({
                                             ·
                                           </span>
                                         )}
-                                        {isDead && (
+                                        {hasDeadLink && (
                                           <span className="text-[#9E473E] dark:text-[#F7A49B]">
                                             Dead
                                           </span>
                                         )}
-                                        {isDead && isDup && (
+                                        {hasDeadLink && isDup && (
                                           <span
                                             aria-hidden="true"
                                             className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
@@ -1370,30 +1490,31 @@ export function NotepadStream({
                                 );
                               })}
                               {(() => {
-                                const groupNotes = standaloneEntries.map((x) => x.note);
-                                const groupEntries = standaloneEntries.map((x) => ({
-                                  note: x.note,
-                                  url: x.info.url!,
-                                }));
                                 const allPinned = groupNotes.every((n) => Boolean(n.isPinned));
                                 const allImportant = groupNotes.every((n) =>
                                   Boolean(n.isImportant)
                                 );
-                                const allDead = groupEntries.every(({ note, url }) =>
-                                  isLinkFlaggedDead(note, url)
-                                );
+                                const allDead =
+                                  groupLinkEntries.length > 0 &&
+                                  groupLinkEntries.every(({ note, url }) =>
+                                    isLinkFlaggedDead(note, url)
+                                  );
                                 const copyKey = `daily-${group.dateKey}`;
                                 return (
                                   <div className="px-3.5 sm:px-4 py-2 bg-[#F7F3EB]/50 dark:bg-[#121212]/40 flex flex-wrap items-center justify-between gap-2">
                                     <span className="text-[11px] font-medium text-[#203151]/60 dark:text-[#F4F0E8]/60 tabular-nums">
-                                      {standaloneEntries.length} link
-                                      {standaloneEntries.length === 1 ? '' : 's'}
+                                      {groupNotes.length} {itemWord}
+                                      {groupNotes.length === 1 ? '' : 's'}
                                     </span>
                                     <div className="flex flex-wrap items-center justify-end gap-0.5 -mr-1 ml-auto shrink-0">
                                       <button
                                         type="button"
                                         onClick={() => onTogglePinNotes(groupNotes)}
-                                        aria-label={allPinned ? 'Unpin all links' : 'Pin all links'}
+                                        aria-label={
+                                          allPinned
+                                            ? `Unpin all ${itemWord}s`
+                                            : `Pin all ${itemWord}s`
+                                        }
                                         aria-pressed={allPinned}
                                         title={allPinned ? 'Unpin all' : 'Pin all to top'}
                                         className={`min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg transition-colors ${
@@ -1434,42 +1555,47 @@ export function NotepadStream({
                                           }`}
                                         />
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleCopyDailyGroup(
-                                            group.dateKey,
-                                            standaloneEntries.map((e) => e.info.url!)
-                                          )
-                                        }
-                                        aria-label="Copy all links"
-                                        title="Copy all links"
-                                        className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
-                                      >
-                                        {copiedId === copyKey ? (
-                                          <Check className="w-3.5 h-3.5 text-[#3A7D6B]" />
-                                        ) : (
-                                          <Copy className="w-3.5 h-3.5" />
-                                        )}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => onToggleDeadLinksGroup(groupEntries)}
-                                        aria-label={
-                                          allDead
-                                            ? 'Unflag all dead links'
-                                            : 'Flag all links as dead'
-                                        }
-                                        aria-pressed={allDead}
-                                        title={allDead ? 'Restore all links' : 'Flag all as dead'}
-                                        className={`min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg transition-colors ${
-                                          allDead
-                                            ? 'text-[#9E473E] bg-[#9E473E]/12 dark:text-[#F7A49B] dark:bg-[#9E473E]/25'
-                                            : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
-                                        }`}
-                                      >
-                                        <Link2Off className="w-3.5 h-3.5" />
-                                      </button>
+                                      {copyableTexts.length > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleCopyDailyGroup(group.dateKey, copyableTexts)
+                                          }
+                                          aria-label={
+                                            allStandaloneLinks ? 'Copy all links' : 'Copy all text'
+                                          }
+                                          title={
+                                            allStandaloneLinks ? 'Copy all links' : 'Copy all text'
+                                          }
+                                          className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
+                                        >
+                                          {copiedId === copyKey ? (
+                                            <Check className="w-3.5 h-3.5 text-[#3A7D6B]" />
+                                          ) : (
+                                            <Copy className="w-3.5 h-3.5" />
+                                          )}
+                                        </button>
+                                      )}
+                                      {groupLinkEntries.length > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onToggleDeadLinksGroup(groupLinkEntries)}
+                                          aria-label={
+                                            allDead
+                                              ? 'Unflag all dead links'
+                                              : 'Flag all links as dead'
+                                          }
+                                          aria-pressed={allDead}
+                                          title={allDead ? 'Restore all links' : 'Flag all as dead'}
+                                          className={`min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg transition-colors ${
+                                            allDead
+                                              ? 'text-[#9E473E] bg-[#9E473E]/12 dark:text-[#F7A49B] dark:bg-[#9E473E]/25'
+                                              : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                                          }`}
+                                        >
+                                          <Link2Off className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
                                       {notepad.keepRevisionHistory ? (
                                         <button
                                           type="button"
@@ -1494,7 +1620,7 @@ export function NotepadStream({
                                       <button
                                         type="button"
                                         onClick={() => onRequestMoveNotes(groupNotes)}
-                                        aria-label="Move all links"
+                                        aria-label={`Move all ${itemWord}s`}
                                         title="Move all to notepad"
                                         className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
                                       >
@@ -1503,8 +1629,8 @@ export function NotepadStream({
                                       <button
                                         type="button"
                                         onClick={() => onRequestDeleteNotes(groupNotes)}
-                                        aria-label="Delete all links"
-                                        title="Delete all links"
+                                        aria-label={`Delete all ${itemWord}s`}
+                                        title={`Delete all ${itemWord}s`}
                                         className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-[#9E473E] dark:text-[#F7A49B] hover:bg-[#9E473E]/10 transition-colors"
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
@@ -1514,9 +1640,9 @@ export function NotepadStream({
                                 );
                               })()}
                             </article>
+                          ) : (
+                            group.items.map((note) => renderNoteCard(note))
                           )}
-
-                          {itemsToRender.map((note) => renderNoteCard(note))}
                         </section>
                       );
                     })}

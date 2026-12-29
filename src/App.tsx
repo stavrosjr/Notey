@@ -146,6 +146,7 @@ import {
   canonicalizeUrlKey,
   extractAllLinks,
   isLinkFlaggedDead,
+  isStandaloneLinkNote,
   stripLinksFromText,
 } from './lib/links';
 import { hasCodeBlock } from './lib/markdown';
@@ -2018,7 +2019,10 @@ function NoteyShell() {
           groupNotes.map((n) => n.id),
           nextPinned
         );
-        showToast(nextPinned ? `Pinned ${groupNotes.length} links to top` : `Unpinned ${groupNotes.length} links`);
+        const noun = groupNotes.every((n) => isStandaloneLinkNote(n).isLinkOnly) ? 'links' : 'items';
+        showToast(
+          nextPinned ? `Pinned ${groupNotes.length} ${noun} to top` : `Unpinned ${groupNotes.length} ${noun}`
+        );
       } catch (err) {
         applyLocal();
         showToast(err instanceof Error ? err.message : 'Could not update pins.');
@@ -2084,10 +2088,11 @@ function NoteyShell() {
           groupNotes.map((n) => n.id),
           nextImportant
         );
+        const noun = groupNotes.every((n) => isStandaloneLinkNote(n).isLinkOnly) ? 'links' : 'items';
         showToast(
           nextImportant
-            ? `Marked ${groupNotes.length} links as Important`
-            : `Removed Important flag from ${groupNotes.length} links`
+            ? `Marked ${groupNotes.length} ${noun} as Important`
+            : `Removed Important flag from ${groupNotes.length} ${noun}`
         );
       } catch (err) {
         applyLocal();
@@ -2107,20 +2112,24 @@ function NoteyShell() {
       const allDead = entries.every(({ note, url }) => isLinkFlaggedDead(note, url));
       const prevMap = new Map<string, string[]>();
       const nextMap = new Map<string, string[]>();
-      const updates: { noteId: string; deadLinks: string[] }[] = [];
 
       for (const { note, url } of entries) {
-        const prevDead = note.deadLinks || [];
-        prevMap.set(note.id, prevDead);
+        if (!prevMap.has(note.id)) {
+          prevMap.set(note.id, note.deadLinks || []);
+        }
+        const currentDead = nextMap.get(note.id) ?? (note.deadLinks || []);
         const targetKey = canonicalizeUrlKey(url);
         const nextDead = allDead
-          ? prevDead.filter((d) => d !== url && canonicalizeUrlKey(d) !== targetKey)
-          : prevDead.some((d) => d === url || canonicalizeUrlKey(d) === targetKey)
-            ? prevDead
-            : [...prevDead, url];
+          ? currentDead.filter((d) => d !== url && canonicalizeUrlKey(d) !== targetKey)
+          : currentDead.some((d) => d === url || canonicalizeUrlKey(d) === targetKey)
+            ? currentDead
+            : [...currentDead, url];
         nextMap.set(note.id, nextDead);
-        updates.push({ noteId: note.id, deadLinks: nextDead });
       }
+      const updates = Array.from(nextMap.entries()).map(([noteId, deadLinks]) => ({
+        noteId,
+        deadLinks,
+      }));
 
       const applyLocal = (map: Map<string, string[]>) => {
         const updateList = (list: NoteItem[]) =>
@@ -2247,12 +2256,18 @@ function NoteyShell() {
         const combinedDeadLinks = combinedLinks
           .filter((l) => deadKeySet.has(canonicalizeUrlKey(l)))
           .slice(0, MAX_LINKS_PER_NOTE);
+        const allSyncedAttachments = sourceNotes.flatMap((n) =>
+          n.attachments.filter((a) => a.syncStatus === 'synced')
+        );
+        const combinedAttachments = allSyncedAttachments.slice(0, MAX_ATTACHMENTS_PER_NOTE);
+        const totalAttachmentCount = sourceNotes.reduce((sum, n) => sum + n.attachments.length, 0);
+        const skippedAttachments = totalAttachmentCount - combinedAttachments.length;
         const created = await createNote(user.uid, {
           notepadId: targetNotepadId,
           text: combinedText,
           links: combinedLinks,
           deadLinks: combinedDeadLinks,
-          attachments: [],
+          attachments: combinedAttachments,
           isPinned: false,
           isImportant: sourceNotes.some((n) => Boolean(n.isImportant)),
           dateKey: toLocalDateKey(Date.now()),
@@ -2267,7 +2282,12 @@ function NoteyShell() {
           setGalleryPrivateNotes((prev) => [created, ...prev]);
         }
         setMoveTargetNotes([]);
-        showToast(`Copied ${sourceNotes.length} links to ${displayLabel}`);
+        const noun = sourceNotes.every((n) => isStandaloneLinkNote(n).isLinkOnly) ? 'links' : 'items';
+        showToast(
+          skippedAttachments > 0
+            ? `Copied ${sourceNotes.length} ${noun} to ${displayLabel} (${skippedAttachments} file${skippedAttachments === 1 ? '' : 's'} skipped)`
+            : `Copied ${sourceNotes.length} ${noun} to ${displayLabel}`
+        );
         return;
       }
 
@@ -2303,9 +2323,10 @@ function NoteyShell() {
         setViewerTarget(null);
       }
       setMoveTargetNotes([]);
+      const moveNoun = sourceNotes.every((n) => isStandaloneLinkNote(n).isLinkOnly) ? 'links' : 'items';
       showToast(
         sourceNotes.length > 1
-          ? `Moved ${sourceNotes.length} links to ${displayLabel}`
+          ? `Moved ${sourceNotes.length} ${moveNoun} to ${displayLabel}`
           : `Moved to ${displayLabel}`,
         {
           actionLabel: 'Undo',
@@ -2391,8 +2412,11 @@ function NoteyShell() {
         }, 6000);
         pendingDeleteRef.current = { uid, notes: targets, token, timerId };
 
+        const deleteNoun = targets.every((n) => isStandaloneLinkNote(n).isLinkOnly)
+          ? 'links'
+          : 'items';
         showToast(
-          targets.length > 1 ? `Deleted ${targets.length} links` : 'Note deleted',
+          targets.length > 1 ? `Deleted ${targets.length} ${deleteNoun}` : 'Note deleted',
           {
             actionLabel: 'Undo',
             durationMs: 6000,
@@ -2533,10 +2557,20 @@ function NoteyShell() {
     if (confirmDelete.type === 'notes') {
       const count = confirmDelete.notes.length;
       if (count > 1) {
+        const noun = confirmDelete.notes.every((n) => isStandaloneLinkNote(n).isLinkOnly)
+          ? 'links'
+          : 'items';
+        const driveCount = confirmDelete.notes.reduce(
+          (sum, n) => sum + n.attachments.filter((a) => a.driveFileId).length,
+          0
+        );
         return {
-          title: `Delete ${count} links?`,
-          description: `This permanently deletes all ${count} links in this daily group.`,
-          label: `Delete ${count} links`,
+          title: `Delete ${count} ${noun}?`,
+          description:
+            driveCount > 0
+              ? `This permanently deletes all ${count} ${noun} in this daily group and removes ${driveCount} linked file${driveCount === 1 ? '' : 's'} from Google Drive.`
+              : `This permanently deletes all ${count} ${noun} in this daily group.`,
+          label: `Delete ${count} ${noun}`,
         };
       }
       const single = confirmDelete.notes[0];
