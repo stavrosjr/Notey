@@ -128,7 +128,7 @@ jobs:
           name: Notey ${{ steps.version.outputs.APP_VERSION }}
           files: android/app/build/outputs/apk/release/Notey-${{ steps.version.outputs.APP_VERSION }}.apk
           make_latest: true
-          overwrite: true
+          overwrite_files: true
 
       - name: Upload Notey APK Artifact
         uses: actions/upload-artifact@v4
