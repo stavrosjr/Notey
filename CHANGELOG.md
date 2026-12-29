@@ -1,5 +1,7 @@
 # Changelog
 
+- **0.6.0**: Fixed external sharing across native Android (`ShareIntentPlugin`) and installed PWA (`POST /share-target` service worker) to save text, links, images, videos, and files into the Holding Area; defaulted streams to combined Daily view; redesigned Settings into a compact hairline-row sheet with toggle switches for all optional preferences.
+- **0.5.1**: Switched directly to the Notepads section after unlocking instead of remaining on the Holding Area screen (except when unlocking inside the Move sheet).
 - **0.5.0**: Added native Android fingerprint unlock for locked and hidden notepads with auto-prompt and PIN fallback, and fixed button, toolbar, popover, and modal clipping across narrow and short viewports.
 - **0.4.1**: Restored left sidebar navigation with icons and the notepads list on tablet and desktop viewports while keeping the unified top bar on mobile.
 - **0.4.0**: Moved primary navigation to a unified top bar across mobile and desktop, replaced the dot settings button with a consistent Settings gear icon, and unified toolbars, cards, segmented controls, and metadata styling across views.

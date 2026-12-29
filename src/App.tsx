@@ -41,13 +41,22 @@ import {
   type BiometricStatus,
 } from './lib/biometrics';
 import {
+  AUTO_SPLIT_LINKS_STORAGE_KEY,
+  DEFAULT_LINK_VIEW_MODE_STORAGE_KEY,
   extractLinks,
   generateSafeId,
   HOLDING_AREA_ID,
   inferAttachmentKind,
   MAX_ATTACHMENTS_PER_NOTE,
+  OPEN_HOLDING_ON_SHARE_STORAGE_KEY,
   PADS_VIEW_MODE_STORAGE_KEY,
 } from './lib/constants';
+import {
+  chunkFilesForNotes,
+  combineSharedText,
+  readPendingNativeShares,
+  subscribeNativeShareReceived,
+} from './lib/shareIntent';
 import { derivePinHash, verifyPin } from './lib/crypto';
 import {
   clearDrivePreviewCache,
@@ -171,6 +180,29 @@ function NoteyShell() {
       return 'list';
     }
   });
+  const [defaultDailyView, setDefaultDailyView] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(DEFAULT_LINK_VIEW_MODE_STORAGE_KEY) !== 'split';
+    } catch {
+      return true;
+    }
+  });
+  const [autoSplitLinks, setAutoSplitLinks] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(AUTO_SPLIT_LINKS_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [openHoldingOnShare, setOpenHoldingOnShare] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(OPEN_HOLDING_ON_SHARE_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [shareSignal, setShareSignal] = useState(0);
+  const ingestingShareRef = useRef(false);
 
   const [inPadSearchOpen, setInPadSearchOpen] = useState(false);
   const [inPadSearchQuery, setInPadSearchQuery] = useState('');
@@ -579,7 +611,7 @@ function NoteyShell() {
         setNotesHasMore(res.hasMore);
 
         // One-time per session auto-split of legacy multi-link notes in this notepad
-        if (!migratedPadsRef.current.has(pad.id)) {
+        if (autoSplitLinks && !migratedPadsRef.current.has(pad.id)) {
           migratedPadsRef.current.add(pad.id);
           const bulkNotes = currentNotes.filter(
             (n) =>
@@ -659,7 +691,7 @@ function NoteyShell() {
         setNotesLoading(false);
       }
     },
-    [isNotepadUnlocked, showToast]
+    [isNotepadUnlocked, autoSplitLinks, showToast]
   );
 
   useEffect(() => {
@@ -808,7 +840,7 @@ function NoteyShell() {
       const limitedFiles = files.slice(0, MAX_ATTACHMENTS_PER_NOTE);
 
       // Mass link paste (2+ URLs, no attachments, no code block): split into standalone single-link messages
-      if (limitedFiles.length === 0 && !hasCodeBlock(text)) {
+      if (autoSplitLinks && limitedFiles.length === 0 && !hasCodeBlock(text)) {
         const allLinks = extractAllLinks(text);
         if (allLinks.length >= 2) {
           const remainder = stripLinksFromText(text);
@@ -972,7 +1004,17 @@ function NoteyShell() {
         showToast('Saved — flagged as duplicate');
       }
     },
-    [user, settings, driveConnected, isOnline, activeNotepadId, notes, refreshQueuedCount, showToast]
+    [
+      user,
+      settings,
+      driveConnected,
+      isOnline,
+      activeNotepadId,
+      notes,
+      autoSplitLinks,
+      refreshQueuedCount,
+      showToast,
+    ]
   );
 
   const handleToggleDeadLink = useCallback(
@@ -1025,56 +1067,155 @@ function NoteyShell() {
     [user, viewerTarget, showToast]
   );
 
-  // Consume incoming PWA share_target payloads into Holding Area
+  // Listen for live warm-resume native Android share events
   useEffect(() => {
-    if (!user || !settings) return;
+    let unsub: (() => void) | null = null;
+    void subscribeNativeShareReceived(() => {
+      setShareSignal((n) => n + 1);
+    }).then((fn) => {
+      unsub = fn;
+    });
+    return () => {
+      if (unsub) unsub();
+    };
+  }, []);
+
+  // Consume incoming Android native shares, PWA POST shares, and GET fallback shares into Holding Area
+  useEffect(() => {
+    if (!user || !settings || bootstrapping) return;
     let cancelled = false;
 
+    const saveSharedPayload = async (
+      text: string,
+      files: File[],
+      source: NoteSource
+    ): Promise<boolean> => {
+      const cleanText = text.trim();
+      if (!cleanText && files.length === 0) return false;
+      if (files.length <= MAX_ATTACHMENTS_PER_NOTE) {
+        await sendNoteToPad(HOLDING_AREA_ID, cleanText, files, source);
+        return true;
+      }
+      const chunks = chunkFilesForNotes(files, MAX_ATTACHMENTS_PER_NOTE);
+      for (let i = 0; i < chunks.length; i++) {
+        await sendNoteToPad(HOLDING_AREA_ID, i === 0 ? cleanText : '', chunks[i], source);
+      }
+      return true;
+    };
+
+    const revealHoldingIfEnabled = () => {
+      if (!openHoldingOnShare) return;
+      setActiveTab('holding');
+      setActiveNotepadId(HOLDING_AREA_ID);
+      setMobileShowStream(true);
+      setInPadSearchOpen(false);
+      setInPadSearchQuery('');
+      setMoveTargetNote(null);
+      setSettingsOpen(false);
+    };
+
     async function ingestShares() {
+      if (ingestingShareRef.current) return;
+      ingestingShareRef.current = true;
+      let savedCount = 0;
+      let skippedCount = 0;
+      let savedFilesCount = 0;
+
       try {
-        const shares = await consumeStagedPwaShares();
-        if (cancelled || shares.length === 0) return;
-        for (const s of shares) {
-          const textParts = [s.title, s.text, s.url].filter(Boolean).join('\n');
-          await sendNoteToPad(HOLDING_AREA_ID, textParts, s.files, 'pwa_share');
+        // 1. Native Android ShareIntentPlugin queue
+        const nativeShares = await readPendingNativeShares();
+        for (const s of nativeShares) {
+          if (cancelled) break;
+          skippedCount += s.skippedFiles;
+          if (s.text || s.files.length > 0) {
+            const didSave = await saveSharedPayload(s.text, s.files, 'share_intent');
+            if (didSave) {
+              savedCount += 1;
+              savedFilesCount += s.files.length;
+            }
+          }
+          await s.acknowledge();
         }
-        showToast(`Added ${shares.length} shared item${shares.length === 1 ? '' : 's'} to Holding Area`);
-      } catch {
-        // Ignore if IndexedDB share store empty/unavailable
+
+        // 2. PWA Share Target IndexedDB queue (POST multipart shares)
+        try {
+          const pwaShares = await consumeStagedPwaShares();
+          for (const s of pwaShares) {
+            if (cancelled) break;
+            const combined = combineSharedText(s.title, s.text, s.url);
+            if (combined || s.files.length > 0) {
+              const didSave = await saveSharedPayload(combined, s.files, 'pwa_share');
+              if (didSave) {
+                savedCount += 1;
+                savedFilesCount += s.files.length;
+              }
+            }
+          }
+        } catch {
+          // Ignore if IndexedDB share store empty/unavailable
+        }
+
+        // 3. Lenient GET Share Target fallback (works even if browser omits shared=1)
+        const params = new URLSearchParams(window.location.search);
+        const hasShareError = params.get('shareError') === '1';
+        const hadSharedFlag = params.get('shared') === '1';
+        const getText = combineSharedText(
+          params.get('title'),
+          params.get('text'),
+          params.get('url')
+        );
+        if (getText) {
+          window.history.replaceState({}, '', window.location.pathname);
+          const didSave = await saveSharedPayload(getText, [], 'pwa_share');
+          if (didSave) savedCount += 1;
+        } else if (hadSharedFlag || hasShareError) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+
+        if (savedCount > 0) {
+          revealHoldingIfEnabled();
+          const detail =
+            savedFilesCount > 0
+              ? `Saved ${savedCount} shared item${savedCount === 1 ? '' : 's'} (${savedFilesCount} file${savedFilesCount === 1 ? '' : 's'}) to Holding Area`
+              : `Saved ${savedCount} shared item${savedCount === 1 ? '' : 's'} to Holding Area`;
+          showToast(
+            skippedCount > 0
+              ? `${detail} · ${skippedCount} unreadable file${skippedCount === 1 ? '' : 's'} skipped`
+              : detail
+          );
+        } else if (skippedCount > 0 || hasShareError) {
+          showToast('Could not read the shared item. Try sharing it again.');
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not save shared item.');
+      } finally {
+        ingestingShareRef.current = false;
       }
     }
 
     void ingestShares();
 
-    // Native share intent bridge listener (if Android MainActivity dispatches custom event)
+    // Legacy custom event listener fallback
     const onNativeShare = (evt: Event) => {
-      const detail = (evt as CustomEvent<{ text?: string; url?: string; files?: File[] }>).detail;
+      const detail = (evt as CustomEvent<{ title?: string; text?: string; url?: string; files?: File[] }>).detail;
       if (!detail) return;
-      const text = [detail.text, detail.url].filter(Boolean).join('\n');
-      void sendNoteToPad(HOLDING_AREA_ID, text, detail.files || [], 'share_intent').then(() => {
-        showToast('Saved incoming share to Holding Area');
+      const text = combineSharedText(detail.title, detail.text, detail.url);
+      const files = Array.isArray(detail.files) ? detail.files : [];
+      if (!text && files.length === 0) return;
+      void saveSharedPayload(text, files, 'share_intent').then((didSave) => {
+        if (didSave) {
+          revealHoldingIfEnabled();
+          showToast('Saved incoming share to Holding Area');
+        }
       });
     };
     window.addEventListener('notey:share-intent', onNativeShare);
-
-    // Handle URL query share parameters (Web Share Target GET fallback)
-    const params = new URLSearchParams(window.location.search);
-    const sharedText = [params.get('title'), params.get('text'), params.get('url')]
-      .filter(Boolean)
-      .join('\n')
-      .trim();
-    if (sharedText && params.get('shared') === '1') {
-      void sendNoteToPad(HOLDING_AREA_ID, sharedText, [], 'pwa_share').then(() => {
-        showToast('Saved shared link to Holding Area');
-        window.history.replaceState({}, '', window.location.pathname);
-      });
-    }
 
     return () => {
       cancelled = true;
       window.removeEventListener('notey:share-intent', onNativeShare);
     };
-  }, [user, settings, sendNoteToPad, showToast]);
+  }, [user, settings, bootstrapping, shareSignal, openHoldingOnShare, sendNoteToPad, showToast]);
 
   const handleSignIn = async () => {
     setSigningIn(true);
@@ -1112,10 +1253,35 @@ function NoteyShell() {
       });
     } else {
       setIsPrivateRevealed(true);
+      if (!moveTargetNote) {
+        if (activeTab !== 'notepads' || mobileShowStream) {
+          const history = navHistoryRef.current;
+          const last = history[history.length - 1];
+          if (
+            !last ||
+            last.tab !== activeTab ||
+            last.notepadId !== activeNotepadId ||
+            last.mobileShowStream !== mobileShowStream
+          ) {
+            history.push({ tab: activeTab, notepadId: activeNotepadId, mobileShowStream });
+            if (history.length > 20) history.shift();
+          }
+        }
+        setActiveTab('notepads');
+        setMobileShowStream(false);
+      }
       showToast('Unlocked');
     }
     resetIdleLockTimer();
-  }, [pendingPinIntent, showToast, resetIdleLockTimer]);
+  }, [
+    pendingPinIntent,
+    moveTargetNote,
+    activeTab,
+    activeNotepadId,
+    mobileShowStream,
+    showToast,
+    resetIdleLockTimer,
+  ]);
 
   const handleBiometricUnlock = useCallback(async () => {
     if (biometricBusyRef.current || !hasPinConfigured || !biometricEnabled || !biometricStatus.isAvailable) {
@@ -1245,6 +1411,33 @@ function NoteyShell() {
       window.localStorage.setItem(PADS_VIEW_MODE_STORAGE_KEY, mode);
     } catch {
       // Ignore storage quota or private browsing errors
+    }
+  };
+
+  const handleToggleDefaultDailyView = (enabled: boolean) => {
+    setDefaultDailyView(enabled);
+    try {
+      window.localStorage.setItem(DEFAULT_LINK_VIEW_MODE_STORAGE_KEY, enabled ? 'daily' : 'split');
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleAutoSplitLinks = (enabled: boolean) => {
+    setAutoSplitLinks(enabled);
+    try {
+      window.localStorage.setItem(AUTO_SPLIT_LINKS_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleOpenHoldingOnShare = (enabled: boolean) => {
+    setOpenHoldingOnShare(enabled);
+    try {
+      window.localStorage.setItem(OPEN_HOLDING_ON_SHARE_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // Ignore storage errors
     }
   };
 
@@ -2268,6 +2461,7 @@ function NoteyShell() {
             onRetryQueue={() => void flushMediaQueue()}
             migratingLinks={migratingLinks}
             biometricActive={biometricEnabled && biometricStatus.isAvailable && hasPinConfigured}
+            defaultLinkViewMode={defaultDailyView ? 'daily' : 'split'}
             backHandlerRef={streamBackHandlerRef}
             />
           </div>
@@ -2345,6 +2539,11 @@ function NoteyShell() {
         biometricStatus={biometricStatus}
         biometricEnabled={biometricEnabled}
         biometricToggleBusy={biometricToggleBusy}
+        defaultDailyView={defaultDailyView}
+        padsViewMode={padsViewMode}
+        autoSplitLinks={autoSplitLinks}
+        openHoldingOnShare={openHoldingOnShare}
+        galleryIncludePrivate={galleryIncludePrivate}
         onToggleBiometric={(enabled) => void handleToggleBiometric(enabled)}
         onChangeTheme={(themePreference) => {
           void updateVaultPreferences(user.uid, { themePreference }, settings).then(setSettings);
@@ -2355,6 +2554,11 @@ function NoteyShell() {
         onToggleLockOnHide={(lockOnHide) => {
           void updateVaultPreferences(user.uid, { lockOnHide }, settings).then(setSettings);
         }}
+        onToggleDefaultDailyView={handleToggleDefaultDailyView}
+        onTogglePadsViewMode={handleTogglePadsViewMode}
+        onToggleAutoSplitLinks={handleToggleAutoSplitLinks}
+        onToggleOpenHoldingOnShare={handleToggleOpenHoldingOnShare}
+        onToggleGalleryIncludePrivate={setGalleryIncludePrivate}
         onConnectDrive={() => void handleConnectDrive()}
         onDisconnectDrive={() => {
           clearInMemoryDriveToken();

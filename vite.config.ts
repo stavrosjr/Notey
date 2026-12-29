@@ -20,7 +20,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'share-target-sw.js'],
         manifest: {
           id: '/',
           name: 'Notey',
@@ -53,18 +53,34 @@ export default defineConfig(() => {
             },
           ],
           share_target: {
-            action: '/?shared=1',
-            method: 'GET',
+            action: '/share-target',
+            method: 'POST',
+            enctype: 'multipart/form-data',
             params: {
               title: 'title',
               text: 'text',
               url: 'url',
+              files: [
+                {
+                  name: 'files',
+                  accept: [
+                    'image/*',
+                    'video/*',
+                    'audio/*',
+                    'application/pdf',
+                    'text/*',
+                    '*/*',
+                  ],
+                },
+              ],
             },
           },
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          importScripts: ['/share-target-sw.js'],
+          navigateFallbackDenylist: [/^\/share-target$/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

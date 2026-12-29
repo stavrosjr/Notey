@@ -9,10 +9,9 @@ import {
   Shield,
   X,
 } from 'lucide-react';
-import { NOTEY_FIRESTORE_DB_ID, NOTEY_PROJECT_ID } from '../lib/firebase';
 import { getBiometricUnavailableHint, type BiometricStatus } from '../lib/biometrics';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import type { AutoLockMinutes, ThemePreference, VaultSettings } from '../types/notey';
+import type { AutoLockMinutes, NotepadsViewMode, ThemePreference, VaultSettings } from '../types/notey';
 
 interface SettingsModalProps {
   open: boolean;
@@ -26,10 +25,20 @@ interface SettingsModalProps {
   biometricStatus: BiometricStatus;
   biometricEnabled: boolean;
   biometricToggleBusy: boolean;
+  defaultDailyView: boolean;
+  padsViewMode: NotepadsViewMode;
+  autoSplitLinks: boolean;
+  openHoldingOnShare: boolean;
+  galleryIncludePrivate: boolean;
   onToggleBiometric: (enabled: boolean) => void;
   onChangeTheme: (theme: ThemePreference) => void;
   onChangeAutoLock: (minutes: AutoLockMinutes) => void;
   onToggleLockOnHide: (enabled: boolean) => void;
+  onToggleDefaultDailyView: (enabled: boolean) => void;
+  onTogglePadsViewMode: (mode: NotepadsViewMode) => void;
+  onToggleAutoSplitLinks: (enabled: boolean) => void;
+  onToggleOpenHoldingOnShare: (enabled: boolean) => void;
+  onToggleGalleryIncludePrivate: (enabled: boolean) => void;
   onConnectDrive: () => void;
   onDisconnectDrive: () => void;
   onFlushQueue: () => void;
@@ -37,6 +46,58 @@ interface SettingsModalProps {
   onLockNow: () => void;
   onSignOut: () => void;
   onClose: () => void;
+}
+
+interface ToggleRowProps {
+  label: string;
+  description?: string;
+  checked: boolean;
+  disabled?: boolean;
+  icon?: React.ReactNode;
+  onChange: (next: boolean) => void;
+}
+
+function ToggleRow({ label, description, checked, disabled, icon, onChange }: ToggleRowProps) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`w-full min-h-[44px] py-2 flex items-center justify-between gap-3 text-left transition-opacity ${
+        disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+      }`}
+    >
+      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        {icon && <span className="shrink-0 text-[#203151]/65 dark:text-[#F4F0E8]/65">{icon}</span>}
+        <div className="min-w-0">
+          <div className="text-[13.5px] font-medium leading-tight text-[#203151] dark:text-[#F4F0E8] truncate">
+            {label}
+          </div>
+          {description && (
+            <div className="mt-0.5 text-[11.5px] leading-snug text-[#203151]/55 dark:text-[#F4F0E8]/55">
+              {description}
+            </div>
+          )}
+        </div>
+      </div>
+      <span
+        aria-hidden="true"
+        className={`relative inline-flex h-6 w-10 shrink-0 rounded-full p-0.5 transition-colors duration-150 ${
+          checked
+            ? 'bg-[#203151] dark:bg-[#FFCB15]'
+            : 'bg-[#203151]/20 dark:bg-white/20'
+        }`}
+      >
+        <span
+          className={`h-5 w-5 rounded-full bg-[#FFFDF9] dark:bg-[#121212] shadow-sm transition-transform duration-150 ease-out ${
+            checked ? 'translate-x-4' : 'translate-x-0'
+          }`}
+        />
+      </span>
+    </button>
+  );
 }
 
 export function SettingsModal({
@@ -51,10 +112,20 @@ export function SettingsModal({
   biometricStatus,
   biometricEnabled,
   biometricToggleBusy,
+  defaultDailyView,
+  padsViewMode,
+  autoSplitLinks,
+  openHoldingOnShare,
+  galleryIncludePrivate,
   onToggleBiometric,
   onChangeTheme,
   onChangeAutoLock,
   onToggleLockOnHide,
+  onToggleDefaultDailyView,
+  onTogglePadsViewMode,
+  onToggleAutoSplitLinks,
+  onToggleOpenHoldingOnShare,
+  onToggleGalleryIncludePrivate,
   onConnectDrive,
   onDisconnectDrive,
   onFlushQueue,
@@ -70,62 +141,91 @@ export function SettingsModal({
   const hasPin = Boolean(settings.pinHash && settings.pinSalt);
   const biometricDisabled =
     biometricToggleBusy || (!biometricEnabled && (!hasPin || !biometricStatus.isAvailable));
-  const biometricSubtitle = !hasPin
-    ? 'Set a PIN first to enable this on this device.'
+  const biometricHint = !hasPin
+    ? 'Set a PIN first'
     : !biometricStatus.isAvailable
       ? getBiometricUnavailableHint(biometricStatus)
-      : 'Use fingerprint to unlock with PIN fallback.';
+      : undefined;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px] sm:p-4 animate-fade-in"
       role="dialog"
       aria-modal="true"
+      aria-label="Settings"
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] shadow-xl animate-sheet-up"
+        className="w-full sm:max-w-[420px] max-h-[88dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 px-5 pt-3 sm:pt-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] shadow-xl animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="w-10 h-1 rounded-full bg-[#203151]/15 dark:bg-white/20 mx-auto mb-3 sm:hidden" />
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">Settings</h2>
+        <div className="w-9 h-1 rounded-full bg-[#203151]/15 dark:bg-white/20 mx-auto mb-2 sm:hidden" />
+
+        {/* Header */}
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#203151]/10 dark:border-white/10">
+          <h2 className="text-base font-semibold tracking-tight">Settings</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10 shrink-0"
+            className="min-w-[40px] min-h-[40px] -mr-2 flex items-center justify-center rounded-xl text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10 shrink-0"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4.5 h-4.5" />
           </button>
         </div>
 
-        <div className="mt-4 space-y-6">
-          {/* Google Drive */}
-          <section className="space-y-2.5">
-            <h3 className="text-sm font-semibold">Google Drive</h3>
-            <div className="rounded-2xl bg-[#F7F3EB] dark:bg-[#121212] border border-[#203151]/8 dark:border-white/8 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  {driveConnected ? (
-                    <Cloud className="w-4 h-4 text-[#3A7D6B] shrink-0" />
-                  ) : (
-                    <CloudOff className="w-4 h-4 text-[#203151]/55 dark:text-[#F4F0E8]/55 shrink-0" />
+        <div className="divide-y divide-[#203151]/10 dark:divide-white/10">
+          {/* Account & Drive */}
+          <section className="py-2.5 space-y-1">
+            <div className="min-h-[44px] flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 text-[13px] font-medium truncate text-[#203151]/85 dark:text-[#F4F0E8]/85">
+                {userEmail}
+              </div>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="h-8 px-2.5 rounded-lg bg-[#EFE9DC] dark:bg-white/10 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:opacity-90"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                Sign out
+              </button>
+            </div>
+
+            <div className="min-h-[44px] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                {driveConnected ? (
+                  <Cloud className="w-4 h-4 text-[#3A7D6B] shrink-0" />
+                ) : (
+                  <CloudOff className="w-4 h-4 text-[#203151]/50 dark:text-[#F4F0E8]/50 shrink-0" />
+                )}
+                <div className="min-w-0 flex items-center gap-1.5 text-[13px]">
+                  <span className="font-medium truncate">
+                    {driveConnected ? 'Drive connected' : 'Drive offline'}
+                  </span>
+                  {queuedCount > 0 && (
+                    <span className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums whitespace-nowrap">
+                      · {queuedCount} queued
+                    </span>
                   )}
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium truncate">
-                      {driveConnected ? 'Connected' : 'Not connected'}
-                    </div>
-                    <div className="text-xs text-[#203151]/60 dark:text-[#F4F0E8]/60">
-                      Access token stays in memory only
-                    </div>
-                  </div>
                 </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {queuedCount > 0 && driveConnected && (
+                  <button
+                    type="button"
+                    disabled={flushingQueue}
+                    onClick={onFlushQueue}
+                    className="h-8 px-2.5 rounded-lg bg-[#EFE9DC] dark:bg-white/10 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${flushingQueue ? 'animate-spin' : ''}`} />
+                    {flushingQueue ? 'Syncing' : 'Upload'}
+                  </button>
+                )}
                 {driveConnected ? (
                   <button
                     type="button"
                     onClick={onDisconnectDrive}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-[#EFE9DC] dark:bg-white/10 text-xs font-medium whitespace-nowrap shrink-0"
+                    className="h-8 px-2.5 rounded-lg bg-[#EFE9DC] dark:bg-white/10 text-xs font-medium whitespace-nowrap"
                   >
                     Disconnect
                   </button>
@@ -134,191 +234,166 @@ export function SettingsModal({
                     type="button"
                     disabled={driveBusy}
                     onClick={onConnectDrive}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50"
+                    className="h-8 px-3 rounded-lg bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold whitespace-nowrap disabled:opacity-50"
                   >
-                    {driveBusy ? 'Connecting…' : 'Connect Drive'}
+                    {driveBusy ? 'Connecting…' : 'Connect'}
                   </button>
                 )}
               </div>
+            </div>
+          </section>
 
-              {queuedCount > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#203151]/10 dark:border-white/10">
-                  <span className="text-xs text-[#203151]/75 dark:text-[#F4F0E8]/75 tabular-nums min-w-0">
-                    {queuedCount} file{queuedCount === 1 ? '' : 's'} queued in local storage
-                  </span>
+          {/* Display & Behaviour */}
+          <section className="py-2.5">
+            <h3 className="pb-1 text-xs font-medium text-[#203151]/50 dark:text-[#F4F0E8]/50">
+              Display & behaviour
+            </h3>
+
+            <div className="min-h-[44px] py-1 flex items-center justify-between gap-3">
+              <span className="text-[13.5px] font-medium whitespace-nowrap">Theme</span>
+              <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-[#EFE9DC] dark:bg-[#121212] w-[186px] shrink-0">
+                {(['light', 'dark', 'system'] as ThemePreference[]).map((pref) => (
                   <button
+                    key={pref}
                     type="button"
-                    disabled={!driveConnected || flushingQueue}
-                    onClick={onFlushQueue}
-                    className="min-h-[36px] px-3 rounded-lg bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-medium flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap shrink-0"
+                    onClick={() => onChangeTheme(pref)}
+                    className={`h-7 rounded-[6px] text-xs font-medium capitalize transition-colors whitespace-nowrap ${
+                      settings.themePreference === pref
+                        ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] font-semibold shadow-sm'
+                        : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
+                    }`}
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${flushingQueue ? 'animate-spin' : ''}`} />
-                    {flushingQueue ? 'Uploading…' : 'Upload now'}
+                    {pref}
                   </button>
-                </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="divide-y divide-[#203151]/6 dark:divide-white/6">
+              <ToggleRow
+                label="Combined daily view"
+                checked={defaultDailyView}
+                onChange={onToggleDefaultDailyView}
+              />
+              <ToggleRow
+                label="Tile grid for notepads"
+                checked={padsViewMode === 'tile'}
+                onChange={(checked) => onTogglePadsViewMode(checked ? 'tile' : 'list')}
+              />
+              <ToggleRow
+                label="Auto-split multi-link pastes"
+                checked={autoSplitLinks}
+                onChange={onToggleAutoSplitLinks}
+              />
+              <ToggleRow
+                label="Open Holding Area on share"
+                checked={openHoldingOnShare}
+                onChange={onToggleOpenHoldingOnShare}
+              />
+              {isPrivateRevealed && (
+                <ToggleRow
+                  label="Include unlocked items in Media"
+                  checked={galleryIncludePrivate}
+                  onChange={onToggleGalleryIncludePrivate}
+                />
               )}
             </div>
           </section>
 
-          {/* Privacy & PIN */}
-          <section className="space-y-3">
-            <h3 className="text-sm font-semibold">Lock</h3>
-            <div className="rounded-2xl bg-[#F7F3EB] dark:bg-[#121212] border border-[#203151]/8 dark:border-white/8 p-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <Shield className="w-4 h-4 text-[#203151]/70 dark:text-[#FFCB15] shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium">
-                      {hasPin ? 'PIN active' : 'No PIN set'}
-                    </div>
-                    <div className="text-xs text-[#203151]/60 dark:text-[#F4F0E8]/60">
-                      Salted PBKDF2-SHA256 hash
-                    </div>
-                  </div>
-                </div>
+          {/* Security & Lock */}
+          <section className="py-2.5">
+            <h3 className="pb-1 text-xs font-medium text-[#203151]/50 dark:text-[#F4F0E8]/50">
+              Security
+            </h3>
+
+            <div className="min-h-[44px] py-1 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <Shield className="w-4 h-4 text-[#203151]/65 dark:text-[#FFCB15] shrink-0" />
+                <span className="text-[13.5px] font-medium truncate">
+                  {hasPin ? 'PIN active' : 'No PIN set'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={onSetupOrChangePin}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-[#EFE9DC] dark:bg-white/10 text-xs font-medium whitespace-nowrap shrink-0"
+                  className="h-8 px-2.5 rounded-lg bg-[#EFE9DC] dark:bg-white/10 text-xs font-medium whitespace-nowrap"
                 >
-                  {hasPin ? 'Change PIN' : 'Set PIN'}
+                  {hasPin ? 'Change' : 'Set PIN'}
                 </button>
+                {isPrivateRevealed && (
+                  <button
+                    type="button"
+                    onClick={onLockNow}
+                    className="h-8 px-2.5 rounded-lg bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    Lock
+                  </button>
+                )}
               </div>
+            </div>
 
+            <div className="min-h-[44px] py-1 flex items-center justify-between gap-3">
+              <span className="text-[13.5px] font-medium whitespace-nowrap">Auto-lock</span>
+              <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-[#EFE9DC] dark:bg-[#121212] w-[156px] shrink-0">
+                {([1, 5, 15] as AutoLockMinutes[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => onChangeAutoLock(m)}
+                    className={`h-7 rounded-[6px] text-xs font-medium tabular-nums transition-colors whitespace-nowrap ${
+                      settings.autoLockMinutes === m
+                        ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] font-semibold shadow-sm'
+                        : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
+                    }`}
+                  >
+                    {m}m
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="divide-y divide-[#203151]/6 dark:divide-white/6">
+              <ToggleRow
+                label="Lock when tab or app hides"
+                checked={settings.lockOnHide}
+                onChange={onToggleLockOnHide}
+              />
               {biometricStatus.isNativeAndroid && (
-                <label
-                  className={`flex items-center justify-between gap-3 pt-3 border-t border-[#203151]/10 dark:border-white/10 ${
-                    biometricDisabled ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <Fingerprint className="w-4 h-4 text-[#203151]/70 dark:text-[#FFCB15] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium">Unlock with fingerprint</div>
-                      <div className="text-xs text-[#203151]/60 dark:text-[#F4F0E8]/60">
-                        {biometricSubtitle}
-                      </div>
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    disabled={biometricDisabled}
-                    checked={biometricEnabled}
-                    onChange={(e) => onToggleBiometric(e.target.checked)}
-                    className="w-5 h-5 shrink-0 accent-[#203151] dark:accent-[#FFCB15]"
-                  />
-                </label>
-              )}
-
-              <div>
-                <div className="text-xs font-medium text-[#203151]/75 dark:text-[#F4F0E8]/75 mb-1.5">
-                  Auto-lock timer
-                </div>
-                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#1E1E1E]">
-                  {([1, 5, 15] as AutoLockMinutes[]).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => onChangeAutoLock(m)}
-                      className={`h-9 rounded-[10px] text-xs font-medium tabular-nums transition-colors ${
-                        settings.autoLockMinutes === m
-                          ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] font-semibold shadow-sm'
-                          : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
-                      }`}
-                    >
-                      {m} min
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <label className="flex items-center justify-between gap-3 cursor-pointer">
-                <span className="text-sm min-w-0">Lock when tab or app hides</span>
-                <input
-                  type="checkbox"
-                  checked={settings.lockOnHide}
-                  onChange={(e) => onToggleLockOnHide(e.target.checked)}
-                  className="w-5 h-5 shrink-0 accent-[#203151] dark:accent-[#FFCB15]"
+                <ToggleRow
+                  label="Unlock with fingerprint"
+                  description={biometricHint}
+                  icon={<Fingerprint className="w-4 h-4" />}
+                  checked={biometricEnabled}
+                  disabled={biometricDisabled}
+                  onChange={onToggleBiometric}
                 />
-              </label>
-
-              {isPrivateRevealed && (
-                <button
-                  type="button"
-                  onClick={onLockNow}
-                  className="w-full min-h-[44px] rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-sm font-semibold flex items-center justify-center gap-2"
-                >
-                  <Lock className="w-4 h-4 shrink-0" />
-                  Lock now
-                </button>
               )}
             </div>
           </section>
 
-          {/* Appearance */}
-          <section className="space-y-2.5">
-            <h3 className="text-sm font-semibold">Appearance</h3>
-            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#121212]">
-              {(['light', 'dark', 'system'] as ThemePreference[]).map((pref) => (
-                <button
-                  key={pref}
-                  type="button"
-                  onClick={() => onChangeTheme(pref)}
-                  className={`h-9 rounded-[10px] text-xs font-medium capitalize transition-colors ${
-                    settings.themePreference === pref
-                      ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] font-semibold shadow-sm'
-                      : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
-                  }`}
-                >
-                  {pref}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {/* Install PWA */}
-          {!isInstalled && (isInstallable || isIOS) && (
-            <section className="space-y-2">
-              <h3 className="text-sm font-semibold">Install app</h3>
-              {isInstallable ? (
-                <button
-                  type="button"
-                  onClick={() => void install()}
-                  className="w-full min-h-[44px] rounded-xl border border-[#203151]/20 dark:border-white/20 flex items-center justify-center gap-2 text-sm font-medium hover:bg-[#EFE9DC]/60 dark:hover:bg-white/5"
-                >
-                  <Download className="w-4 h-4 shrink-0" />
-                  Install Notey
-                </button>
-              ) : (
-                <p className="text-xs text-[#203151]/70 dark:text-[#F4F0E8]/70">
-                  On iPhone/iPad Safari, tap Share and choose Add to Home Screen.
-                </p>
-              )}
-            </section>
-          )}
-
-          {/* Account */}
-          <section className="pt-4 border-t border-[#203151]/10 dark:border-white/10 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium truncate">{userEmail}</div>
-                <div className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 truncate">
-                  {NOTEY_PROJECT_ID} · {NOTEY_FIRESTORE_DB_ID}
-                </div>
-              </div>
+          {/* Footer / Install */}
+          <footer className="pt-2.5 flex flex-col gap-2">
+            {!isInstalled && isInstallable && (
               <button
                 type="button"
-                onClick={onSignOut}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#EFE9DC] dark:bg-white/10 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                onClick={() => void install()}
+                className="w-full min-h-[40px] rounded-xl border border-[#203151]/15 dark:border-white/15 flex items-center justify-center gap-2 text-xs font-semibold hover:bg-[#EFE9DC]/60 dark:hover:bg-white/5"
               >
-                <LogOut className="w-3.5 h-3.5 shrink-0" />
-                Sign out
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                Install Notey
               </button>
-            </div>
-            <div className="pt-1 text-center text-xs text-[#203151]/45 dark:text-[#F4F0E8]/45 tabular-nums">
+            )}
+            {!isInstalled && !isInstallable && isIOS && (
+              <p className="text-[11.5px] text-center text-[#203151]/60 dark:text-[#F4F0E8]/60">
+                Safari: tap Share, then Add to Home Screen.
+              </p>
+            )}
+            <div className="text-center text-[11px] text-[#203151]/45 dark:text-[#F4F0E8]/45 tabular-nums">
               Notey v{__APP_VERSION__}
             </div>
-          </section>
+          </footer>
         </div>
       </div>
     </div>

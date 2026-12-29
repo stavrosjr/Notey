@@ -71,6 +71,7 @@ interface NotepadStreamProps {
   onRetryQueue: () => void;
   migratingLinks?: boolean;
   biometricActive?: boolean;
+  defaultLinkViewMode?: 'split' | 'daily';
   backHandlerRef?: MutableRefObject<(() => boolean) | null>;
 }
 
@@ -114,6 +115,7 @@ export function NotepadStream({
   onRetryQueue,
   migratingLinks = false,
   biometricActive = false,
+  defaultLinkViewMode = 'daily',
   backHandlerRef,
 }: NotepadStreamProps) {
   const [draftText, setDraftText] = useState('');
@@ -121,7 +123,7 @@ export function NotepadStream({
   const [sending, setSending] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [linkViewMode, setLinkViewMode] = useState<'split' | 'daily'>('split');
+  const [linkViewMode, setLinkViewMode] = useState<'split' | 'daily'>(defaultLinkViewMode);
   const [privacyMenuOpen, setPrivacyMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
@@ -142,15 +144,15 @@ export function NotepadStream({
   const privacyMenuRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // Reset transient overlays when switching notepads.
+  // Reset transient overlays and apply default link view mode when switching notepads or changing Settings default.
   useEffect(() => {
-    setLinkViewMode('split');
+    setLinkViewMode(defaultLinkViewMode);
     setCleanupModalOpen(false);
     setPrivacyMenuOpen(false);
     setMoreMenuOpen(false);
     setComposerLangMenuOpen(false);
     setRichEditorOpen(false);
-  }, [notepad.id]);
+  }, [notepad.id, defaultLinkViewMode]);
 
   // Let system back button close open dialogs/menus/expanded composer cleanly first.
   useEffect(() => {

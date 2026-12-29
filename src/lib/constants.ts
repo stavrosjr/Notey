@@ -12,6 +12,9 @@ export const MAX_LINKS_PER_NOTE = 20;
 export const PAGE_SIZE = 40;
 export const PADS_VIEW_MODE_STORAGE_KEY = 'notey:padsViewMode';
 export const BIOMETRIC_ENABLED_STORAGE_KEY = 'notey:biometricEnabled';
+export const DEFAULT_LINK_VIEW_MODE_STORAGE_KEY = 'notey:defaultLinkViewMode';
+export const AUTO_SPLIT_LINKS_STORAGE_KEY = 'notey:autoSplitLinks';
+export const OPEN_HOLDING_ON_SHARE_STORAGE_KEY = 'notey:openHoldingOnShare';
 
 export const PIN_DEFAULT_ITERATIONS = 150000;
 
