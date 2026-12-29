@@ -77,11 +77,3 @@ try {
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
 }
-```[cite: 65]
-
-### Quick Checklist for This File
-* **Keystore path:** When building release with your decoded keystore, decode it to `android/app/notey-release.keystore` so `file('notey-release.keystore')` finds it[cite: 65].
-* **Fallback safety:** Both `buildTypes.debug` and the `hasReleaseSigning` fallback in `buildTypes.release` now resolve explicitly to `signingConfigs.debug`[cite: 65].
-* **Google Services:** Applies `com.google.gms.google-services` automatically whenever `android/app/google-services.json` is present and non-empty[cite: 65].
-
-If you want to paste your `.github/workflows/android-apk.yml` (or release workflow) next, I can check that the keystore decode path and `APP_VERSION` / `APP_VERSION_CODE` environment variables match this `build.gradle`.
