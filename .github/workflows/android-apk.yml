@@ -83,23 +83,21 @@ jobs:
       - name: Restore Notey release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p android/app
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/notey-release.keystore
             echo "Restored release keystore for signed APK build."
           else
-            echo "::notice::Release keystore secrets are incomplete; Gradle will fall back to debug signing so the APK remains installable."
+            echo "::notice::ANDROID_KEYSTORE_BASE64 not set; falling back to debug signing."
           fi
 
       - name: Build APK & Print Signing SHA-1
         working-directory: android
         env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'noteykeystore123' }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'notey' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'noteykeystore123' }}
           APP_VERSION: ${{ steps.version.outputs.APP_VERSION }}
           APP_VERSION_CODE: ${{ github.run_number }}
         run: |
