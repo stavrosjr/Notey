@@ -26,6 +26,7 @@ export interface Notepad {
   name: string;
   color: string;
   privacyMode: PrivacyMode;
+  keepRevisionHistory?: boolean;
   isPinned?: boolean;
   isSystemHolding: boolean;
   sortOrder: number;
@@ -46,6 +47,12 @@ export interface NoteAttachment {
   syncStatus: AttachmentSyncStatus;
 }
 
+export interface NoteRevision {
+  text: string;
+  savedAt: number;
+  kind?: 'edit' | 'restore';
+}
+
 export interface NoteItem {
   id: string;
   ownerUid: string;
@@ -53,6 +60,7 @@ export interface NoteItem {
   text: string;
   links: string[];
   deadLinks?: string[];
+  revisions?: NoteRevision[];
   attachments: NoteAttachment[];
   dateKey: string; // YYYY-MM-DD local date used for single-header date grouping
   source: NoteSource;

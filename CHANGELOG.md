@@ -1,5 +1,8 @@
 # Changelog
 
+- **0.8.0**: Added client-side Google Drive auto-reconnect on app launch and foreground resume (native Android silent refresh via Play Services and web GIS silent check with no-consent one-tap fallback), single-flight HTTP 401 retry, per-device auto-connect opt-in preference, and quiet reconnection UX that hides Drive banners while reconnecting.
+- **0.7.0**: Added Draft pad notepads with send-time revision history (up to 15 snapshots per note) and one-tap restore, streamlined the New/Edit notepad modal to Standard vs Draft pad, and added a collapsed-by-default inside-pad bar for PIN lock, Hidden, and revision status.
+- **0.6.1**: Added the Move to notepad action to individual link rows in the combined Daily view so links in the Holding Area (and other notepads) can be moved directly.
 - **0.6.0**: Fixed external sharing across native Android (`ShareIntentPlugin`) and installed PWA (`POST /share-target` service worker) to save text, links, images, videos, and files into the Holding Area; defaulted streams to combined Daily view; redesigned Settings into a compact hairline-row sheet with toggle switches for all optional preferences.
 - **0.5.1**: Switched directly to the Notepads section after unlocking instead of remaining on the Holding Area screen (except when unlocking inside the Move sheet).
 - **0.5.0**: Added native Android fingerprint unlock for locked and hidden notepads with auto-prompt and PIN fallback, and fixed button, toolbar, popover, and modal clipping across narrow and short viewports.

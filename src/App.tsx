@@ -1,3 +1,4 @@
+import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { BiometryType } from '@capgo/capacitor-native-biometric';
 import type { User } from 'firebase/auth';
@@ -48,6 +49,7 @@ import {
   HOLDING_AREA_ID,
   inferAttachmentKind,
   MAX_ATTACHMENTS_PER_NOTE,
+  MAX_REVISIONS_PER_NOTE,
   OPEN_HOLDING_ON_SHARE_STORAGE_KEY,
   PADS_VIEW_MODE_STORAGE_KEY,
 } from './lib/constants';
@@ -69,10 +71,14 @@ import {
 import {
   clearInMemoryDriveToken,
   connectGoogleDriveAccess,
+  isDriveTokenExpiringSoon,
+  refreshGoogleDriveAccessSilently,
+  shouldAutoReconnectDrive,
   signInWithGoogleIdentity,
   signOutNotey,
   subscribeAuthState,
-  subscribeDriveConnection,
+  subscribeDriveState,
+  type DriveConnectionState,
 } from './lib/firebase';
 import type { CleanupMode } from './components/LinkCleanupModal';
 import {
@@ -123,6 +129,7 @@ import type {
   Notepad,
   NotepadsViewMode,
   NoteItem,
+  NoteRevision,
   NoteSource,
   PrivacyMode,
   ThemePreference,
@@ -208,8 +215,11 @@ function NoteyShell() {
   const [inPadSearchQuery, setInPadSearchQuery] = useState('');
   const [overallSearchQuery, setOverallSearchQuery] = useState('');
 
-  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveState, setDriveState] = useState<DriveConnectionState>('disconnected');
+  const driveConnected = driveState === 'connected';
+  const showDriveReconnectBanner = !driveConnected && driveState !== 'reconnecting';
   const [driveBusy, setDriveBusy] = useState(false);
+  const autoReconnectAttemptedUidRef = useRef<string | null>(null);
   const [queuedCount, setQueuedCount] = useState(0);
   const [flushingQueue, setFlushingQueue] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
@@ -430,6 +440,7 @@ function NoteyShell() {
       setUser(u);
       setAuthReady(true);
       if (!u) {
+        autoReconnectAttemptedUidRef.current = null;
         setSettings(null);
         setNotepads([]);
         setNotes([]);
@@ -441,7 +452,7 @@ function NoteyShell() {
         clearDrivePreviewCache();
       }
     });
-    const unsubDrive = subscribeDriveConnection(setDriveConnected);
+    const unsubDrive = subscribeDriveState(setDriveState);
     return () => {
       unsubAuth();
       unsubDrive();
@@ -497,6 +508,56 @@ function NoteyShell() {
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [settings?.lockOnHide, isPrivateRevealed, unlockedNotepadIds.size, lockNow]);
+
+  // Silently restore or renew Google Drive on app launch (once per user) & foreground resume.
+  // Never interferes with biometric unlock prompts.
+  useEffect(() => {
+    if (!user || !settings || !isOnline) return;
+    if (autoReconnectAttemptedUidRef.current === user.uid) return;
+    autoReconnectAttemptedUidRef.current = user.uid;
+
+    if (!driveConnected && shouldAutoReconnectDrive(user.uid, Boolean(settings.driveFolderId))) {
+      void refreshGoogleDriveAccessSilently({ keepConnectedOnFailure: false });
+    }
+  }, [user, settings, isOnline, driveConnected]);
+
+  useEffect(() => {
+    if (!user || !settings) return;
+    const maybeRenewOnResume = () => {
+      if (biometricBusyRef.current || !navigator.onLine) return;
+      if (!shouldAutoReconnectDrive(user.uid, Boolean(settings.driveFolderId))) return;
+      if (isDriveTokenExpiringSoon()) {
+        void refreshGoogleDriveAccessSilently({ keepConnectedOnFailure: true });
+      }
+    };
+
+    const onVisibilityResume = () => {
+      if (!document.hidden) maybeRenewOnResume();
+    };
+    document.addEventListener('visibilitychange', onVisibilityResume);
+
+    let removeAppState: (() => void) | null = null;
+    let active = true;
+    if (Capacitor.isNativePlatform()) {
+      void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) maybeRenewOnResume();
+      }).then((handle) => {
+        if (active) {
+          removeAppState = () => {
+            void handle.remove();
+          };
+        } else {
+          void handle.remove();
+        }
+      });
+    }
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibilityResume);
+      removeAppState?.();
+    };
+  }, [user, settings]);
 
   // Android & browser system back-button control
   useBackNavigation(
@@ -937,7 +998,7 @@ function NoteyShell() {
             continue;
           } catch (err) {
             if (err instanceof DriveUnauthorizedError) {
-              clearInMemoryDriveToken();
+              clearInMemoryDriveToken({ nextState: 'needs_reconnect' });
               showToast('Drive session expired — file staged locally.');
             }
           }
@@ -1507,6 +1568,7 @@ function NoteyShell() {
     name: string;
     color: string;
     privacyMode: PrivacyMode;
+    keepRevisionHistory: boolean;
   }) => {
     if (!user) return;
     setSavingNotepad(true);
@@ -2039,7 +2101,7 @@ function NoteyShell() {
         </div>
 
         {/* Sidebar Footer Actions */}
-        {(isPrivateRevealed || !driveConnected || !isOnline) && (
+        {(isPrivateRevealed || showDriveReconnectBanner || !isOnline) && (
           <div className="p-3 border-t border-[#203151]/10 dark:border-white/10 space-y-2 shrink-0">
             {isPrivateRevealed && (
               <button
@@ -2051,7 +2113,7 @@ function NoteyShell() {
                 Lock now
               </button>
             )}
-            {!driveConnected && (
+            {showDriveReconnectBanner && (
               <button
                 type="button"
                 disabled={driveBusy}
@@ -2163,6 +2225,7 @@ function NoteyShell() {
             notepadsById={notepadsById}
             loading={unlockedCacheLoading || (galleryIncludePrivate && galleryPrivateLoading)}
             driveConnected={driveConnected}
+            driveReconnecting={driveState === 'reconnecting'}
             showPrivateToggle={isPrivateRevealed}
             includePrivate={galleryIncludePrivate}
             onToggleIncludePrivate={() => setGalleryIncludePrivate((v) => !v)}
@@ -2250,7 +2313,7 @@ function NoteyShell() {
             </div>
 
             <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
-              {!driveConnected && (
+              {showDriveReconnectBanner && (
                 <div className="rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <Cloud className="w-5 h-5 text-[#203151]/70 dark:text-[#FFCB15] shrink-0" />
@@ -2447,11 +2510,70 @@ function NoteyShell() {
             onLoadMore={() => void handleLoadMoreNotes()}
             onSendNote={(text, files) => sendNoteToPad(activeNotepad.id, text, files, 'composer')}
             onSaveEditNote={async (noteId, text) => {
+              const existingNote = notes.find((n) => n.id === noteId);
+              if (existingNote && existingNote.text === text) return;
               const links = extractLinks(text);
-              await updateNoteText(user.uid, noteId, text, links);
+              const now = Date.now();
+              const nextRevisions: NoteRevision[] | undefined =
+                activeNotepad.keepRevisionHistory && existingNote
+                  ? [
+                      ...(existingNote.revisions || []),
+                      { text: existingNote.text, savedAt: now, kind: 'edit' as const },
+                    ].slice(-MAX_REVISIONS_PER_NOTE)
+                  : undefined;
+              await updateNoteText(user.uid, noteId, text, links, nextRevisions);
               setNotes((prev) =>
-                prev.map((n) => (n.id === noteId ? { ...n, text, links } : n))
+                prev.map((n) =>
+                  n.id === noteId
+                    ? {
+                        ...n,
+                        text,
+                        links,
+                        updatedAt: now,
+                        ...(nextRevisions !== undefined ? { revisions: nextRevisions } : {}),
+                      }
+                    : n
+                )
               );
+              setUnlockedNotesCache((prev) =>
+                prev.map((n) =>
+                  n.id === noteId ? { ...n, text, links, updatedAt: now } : n
+                )
+              );
+              if (nextRevisions !== undefined) {
+                showToast('Saved · revision recorded');
+              }
+            }}
+            onRestoreNoteRevision={async (note: NoteItem, revision: NoteRevision) => {
+              if (note.text === revision.text) return;
+              const links = extractLinks(revision.text);
+              const now = Date.now();
+              const nextRevisions: NoteRevision[] = [
+                ...(note.revisions || []),
+                { text: note.text, savedAt: now, kind: 'restore' as const },
+              ].slice(-MAX_REVISIONS_PER_NOTE);
+              await updateNoteText(user.uid, note.id, revision.text, links, nextRevisions);
+              setNotes((prev) =>
+                prev.map((n) =>
+                  n.id === note.id
+                    ? {
+                        ...n,
+                        text: revision.text,
+                        links,
+                        revisions: nextRevisions,
+                        updatedAt: now,
+                      }
+                    : n
+                )
+              );
+              setUnlockedNotesCache((prev) =>
+                prev.map((n) =>
+                  n.id === note.id
+                    ? { ...n, text: revision.text, links, updatedAt: now }
+                    : n
+                )
+              );
+              showToast('Restored previous version');
             }}
             onRequestMoveNote={(note) => setMoveTargetNote(note)}
             onRequestDeleteNote={(note) => setConfirmDelete({ type: 'note', note })}
@@ -2495,15 +2617,8 @@ function NoteyShell() {
       <NotepadEditorModal
         open={notepadEditorOpen}
         editingNotepad={editingNotepad}
-        hasPinConfigured={hasPinConfigured}
         busy={savingNotepad}
         onSave={(data) => void handleSaveNotepad(data)}
-        onRequirePinSetup={() => {
-          setPendingPinIntent({ kind: 'setup_pin', thenSaveNotepad: true });
-          setPinModalMode('setup');
-          setPinModalError(null);
-          setPinModalOpen(true);
-        }}
         onClose={() => {
           setNotepadEditorOpen(false);
           setEditingNotepad(null);
@@ -2532,6 +2647,7 @@ function NoteyShell() {
         userEmail={user.email || ''}
         settings={settings}
         driveConnected={driveConnected}
+        driveState={driveState}
         driveBusy={driveBusy}
         queuedCount={queuedCount}
         flushingQueue={flushingQueue}
@@ -2561,7 +2677,7 @@ function NoteyShell() {
         onToggleGalleryIncludePrivate={setGalleryIncludePrivate}
         onConnectDrive={() => void handleConnectDrive()}
         onDisconnectDrive={() => {
-          clearInMemoryDriveToken();
+          clearInMemoryDriveToken({ nextState: 'disconnected', disableAutoConnect: true });
           clearDrivePreviewCache();
           showToast('Google Drive disconnected');
         }}

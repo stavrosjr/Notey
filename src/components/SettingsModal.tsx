@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { getBiometricUnavailableHint, type BiometricStatus } from '../lib/biometrics';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import type { DriveConnectionState } from '../lib/firebase';
 import type { AutoLockMinutes, NotepadsViewMode, ThemePreference, VaultSettings } from '../types/notey';
 
 interface SettingsModalProps {
@@ -18,6 +19,7 @@ interface SettingsModalProps {
   userEmail: string;
   settings: VaultSettings;
   driveConnected: boolean;
+  driveState?: DriveConnectionState;
   driveBusy: boolean;
   queuedCount: number;
   flushingQueue: boolean;
@@ -105,6 +107,7 @@ export function SettingsModal({
   userEmail,
   settings,
   driveConnected,
+  driveState = driveConnected ? 'connected' : 'disconnected',
   driveBusy,
   queuedCount,
   flushingQueue,
@@ -195,12 +198,18 @@ export function SettingsModal({
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 {driveConnected ? (
                   <Cloud className="w-4 h-4 text-[#3A7D6B] shrink-0" />
+                ) : driveState === 'reconnecting' ? (
+                  <RefreshCw className="w-4 h-4 text-[#203151]/60 dark:text-[#FFCB15] shrink-0 animate-spin" />
                 ) : (
                   <CloudOff className="w-4 h-4 text-[#203151]/50 dark:text-[#F4F0E8]/50 shrink-0" />
                 )}
                 <div className="min-w-0 flex items-center gap-1.5 text-[13px]">
                   <span className="font-medium truncate">
-                    {driveConnected ? 'Drive connected' : 'Drive offline'}
+                    {driveConnected
+                      ? 'Drive connected'
+                      : driveState === 'reconnecting'
+                        ? 'Reconnecting Drive…'
+                        : 'Drive offline'}
                   </span>
                   {queuedCount > 0 && (
                     <span className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums whitespace-nowrap">
@@ -232,11 +241,15 @@ export function SettingsModal({
                 ) : (
                   <button
                     type="button"
-                    disabled={driveBusy}
+                    disabled={driveBusy || driveState === 'reconnecting'}
                     onClick={onConnectDrive}
                     className="h-8 px-3 rounded-lg bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold whitespace-nowrap disabled:opacity-50"
                   >
-                    {driveBusy ? 'Connecting…' : 'Connect'}
+                    {driveBusy || driveState === 'reconnecting'
+                      ? 'Connecting…'
+                      : driveState === 'needs_reconnect'
+                        ? 'Reconnect'
+                        : 'Connect'}
                   </button>
                 )}
               </div>

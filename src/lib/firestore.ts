@@ -22,6 +22,7 @@ import type {
   NoteAttachment,
   Notepad,
   NoteItem,
+  NoteRevision,
   NoteSource,
   PrivacyMode,
   ThemePreference,
@@ -34,6 +35,7 @@ import {
   MAX_LINKS_PER_NOTE,
   MAX_NOTE_TEXT_LEN,
   MAX_NOTEPAD_NAME_LEN,
+  MAX_REVISIONS_PER_NOTE,
   PAGE_SIZE,
   toLocalDateKey,
   VAULT_SETTINGS_DOC_ID,
@@ -93,6 +95,7 @@ function mapNotepad(snap: QueryDocumentSnapshot | { id: string; data: () => Reco
       name: String(data.name || 'Untitled'),
       color: String(data.color || '#203151'),
       privacyMode,
+      keepRevisionHistory: Boolean(data.keepRevisionHistory),
       isPinned: Boolean(data.isPinned),
       isSystemHolding: Boolean(data.isSystemHolding),
       sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 1,
@@ -109,6 +112,15 @@ function mapNote(snap: QueryDocumentSnapshot | { id: string; data: () => Record<
   const rawLinks = Array.isArray(data.links) ? data.links : [];
   const rawDeadLinks = Array.isArray(data.deadLinks) ? data.deadLinks : [];
   const rawAttachments = Array.isArray(data.attachments) ? data.attachments : [];
+  const rawRevisions = Array.isArray(data.revisions) ? data.revisions : [];
+  const revisions: NoteRevision[] = rawRevisions
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+    .map((entry): NoteRevision => ({
+      text: typeof entry.text === 'string' ? entry.text.slice(0, MAX_NOTE_TEXT_LEN) : '',
+      savedAt: typeof entry.savedAt === 'number' && Number.isFinite(entry.savedAt) ? entry.savedAt : createdAt,
+      kind: entry.kind === 'restore' ? 'restore' : 'edit',
+    }))
+    .slice(-MAX_REVISIONS_PER_NOTE);
   return {
     id: snap.id,
     ownerUid: String(data.ownerUid || ''),
@@ -118,6 +130,7 @@ function mapNote(snap: QueryDocumentSnapshot | { id: string; data: () => Record<
     deadLinks: rawDeadLinks
       .filter((l): l is string => typeof l === 'string')
       .slice(0, MAX_LINKS_PER_NOTE),
+    revisions: revisions.length > 0 ? revisions : undefined,
     attachments: rawAttachments.slice(0, MAX_ATTACHMENTS_PER_NOTE) as NoteAttachment[],
     dateKey:
       typeof data.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dateKey)
@@ -309,6 +322,7 @@ export async function createNotepad(
     name: string;
     color: string;
     privacyMode: PrivacyMode;
+    keepRevisionHistory?: boolean;
     isPinned?: boolean;
     sortOrder: number;
   }
@@ -316,11 +330,13 @@ export async function createNotepad(
   const id = generateSafeId('pad');
   const path = `users/${uid}/privateNotepads/${id}`;
   const cleanName = input.name.trim().slice(0, MAX_NOTEPAD_NAME_LEN) || 'Untitled';
+  const keepRevisionHistory = Boolean(input.keepRevisionHistory);
   const payload: Record<string, unknown> = {
     ownerUid: uid,
     name: cleanName,
     color: /^#[0-9a-fA-F]{6}$/.test(input.color) ? input.color : '#203151',
     privacyMode: input.privacyMode,
+    keepRevisionHistory,
     isPinned: Boolean(input.isPinned),
     isSystemHolding: false,
     sortOrder: Math.max(1, Math.min(10000, Math.round(input.sortOrder))),
@@ -337,6 +353,7 @@ export async function createNotepad(
       name: cleanName,
       color: payload.color as string,
       privacyMode: input.privacyMode,
+      keepRevisionHistory,
       isPinned: Boolean(input.isPinned),
       isSystemHolding: false,
       sortOrder: payload.sortOrder as number,
@@ -355,6 +372,7 @@ export async function updateNotepad(
     name: string;
     color: string;
     privacyMode: PrivacyMode;
+    keepRevisionHistory?: boolean;
     sortOrder: number;
   }
 ): Promise<void> {
@@ -366,6 +384,9 @@ export async function updateNotepad(
     sortOrder: Math.max(0, Math.min(10000, Math.round(updates.sortOrder))),
     updatedAt: serverTimestamp(),
   };
+  if (typeof updates.keepRevisionHistory === 'boolean') {
+    payload.keepRevisionHistory = updates.keepRevisionHistory;
+  }
 
   try {
     await updateDoc(doc(db, path), payload);
@@ -714,15 +735,26 @@ export async function updateNoteText(
   uid: string,
   noteId: string,
   text: string,
-  links: string[]
+  links: string[],
+  revisions?: NoteRevision[]
 ): Promise<void> {
   const path = `users/${uid}/privateNotes/${noteId}`;
+  const payload: Record<string, unknown> = {
+    text: text.slice(0, MAX_NOTE_TEXT_LEN),
+    links: links.slice(0, MAX_LINKS_PER_NOTE),
+    updatedAt: serverTimestamp(),
+  };
+  if (revisions !== undefined) {
+    payload.revisions = revisions
+      .slice(-MAX_REVISIONS_PER_NOTE)
+      .map((entry) => ({
+        text: entry.text.slice(0, MAX_NOTE_TEXT_LEN),
+        savedAt: entry.savedAt,
+        kind: entry.kind === 'restore' ? 'restore' : 'edit',
+      }));
+  }
   try {
-    await updateDoc(doc(db, path), {
-      text: text.slice(0, MAX_NOTE_TEXT_LEN),
-      links: links.slice(0, MAX_LINKS_PER_NOTE),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, path), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }

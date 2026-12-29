@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { History, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { MAX_NOTEPAD_NAME_LEN, NOTEPAD_COLORS } from '../lib/constants';
 import type { Notepad, PrivacyMode } from '../types/notey';
@@ -6,35 +6,28 @@ import type { Notepad, PrivacyMode } from '../types/notey';
 interface NotepadEditorModalProps {
   open: boolean;
   editingNotepad: Notepad | null;
-  hasPinConfigured: boolean;
   busy?: boolean;
   onSave: (data: {
     name: string;
     color: string;
     privacyMode: PrivacyMode;
+    keepRevisionHistory: boolean;
   }) => void;
-  onRequirePinSetup: () => void;
   onClose: () => void;
 }
 
-const MODE_OPTIONS: { id: PrivacyMode; label: string; desc: string }[] = [
-  { id: 'standard', label: 'Standard', desc: 'Visible everywhere and searchable.' },
-  { id: 'locked', label: 'Locked', desc: 'Listed by name only. PIN required to open.' },
-  { id: 'hidden', label: 'Hidden', desc: 'Excluded from lists, search, and gallery by default.' },
-];
+type PadType = 'standard' | 'draft';
 
 export function NotepadEditorModal({
   open,
   editingNotepad,
-  hasPinConfigured,
   busy = false,
   onSave,
-  onRequirePinSetup,
   onClose,
 }: NotepadEditorModalProps) {
   const [name, setName] = useState('');
   const [color, setColor] = useState<string>(NOTEPAD_COLORS[0]);
-  const [privacyMode, setPrivacyMode] = useState<PrivacyMode>('standard');
+  const [padType, setPadType] = useState<PadType>('standard');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,11 +35,11 @@ export function NotepadEditorModal({
     if (editingNotepad) {
       setName(editingNotepad.name);
       setColor(editingNotepad.color);
-      setPrivacyMode(editingNotepad.privacyMode);
+      setPadType(editingNotepad.keepRevisionHistory ? 'draft' : 'standard');
     } else {
       setName('');
       setColor(NOTEPAD_COLORS[0]);
-      setPrivacyMode('standard');
+      setPadType('standard');
     }
     setError(null);
   }, [open, editingNotepad]);
@@ -62,15 +55,12 @@ export function NotepadEditorModal({
       setError('Enter a notepad name.');
       return;
     }
-    if (!isHolding && privacyMode !== 'standard' && !hasPinConfigured) {
-      onRequirePinSetup();
-      return;
-    }
     setError(null);
     onSave({
       name: trimmed.slice(0, MAX_NOTEPAD_NAME_LEN),
       color,
-      privacyMode: isHolding ? 'standard' : privacyMode,
+      privacyMode: isHolding ? 'standard' : editingNotepad?.privacyMode ?? 'standard',
+      keepRevisionHistory: isHolding ? false : padType === 'draft',
     });
   };
 
@@ -138,31 +128,54 @@ export function NotepadEditorModal({
 
           {!isHolding && (
             <div>
-              <span className="block text-sm font-medium mb-2">Privacy mode</span>
-              <div className="space-y-2">
-                {MODE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setPrivacyMode(opt.id)}
-                    className={`w-full text-left px-3.5 py-3 rounded-xl border transition-colors ${
-                      privacyMode === opt.id
-                        ? 'bg-[#203151]/8 dark:bg-[#FFCB15]/12 border-[#203151] dark:border-[#FFCB15]'
-                        : 'bg-transparent border-[#203151]/10 dark:border-white/10 hover:bg-[#EFE9DC]/50 dark:hover:bg-white/5'
-                    }`}
-                  >
-                    <div className="text-sm font-semibold">{opt.label}</div>
-                    <div className="text-xs text-[#203151]/65 dark:text-[#F4F0E8]/65 mt-0.5">
-                      {opt.desc}
+              <span className="block text-sm font-medium mb-2">Notepad type</span>
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPadType('standard')}
+                  aria-pressed={padType === 'standard'}
+                  className={`w-full text-left px-4 py-3.5 rounded-2xl border transition-colors ${
+                    padType === 'standard'
+                      ? 'bg-[#203151]/8 dark:bg-[#FFCB15]/10 border-[#203151] dark:border-[#FFCB15]'
+                      : 'bg-transparent border-[#203151]/12 dark:border-white/12 hover:bg-[#EFE9DC]/50 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <div className="text-[15px] font-semibold">Standard pad</div>
+                  <div className="text-[13px] text-[#203151]/65 dark:text-[#F4F0E8]/65 mt-0.5">
+                    Everyday notes, links, and media.
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPadType('draft')}
+                  aria-pressed={padType === 'draft'}
+                  className={`w-full text-left px-4 py-3.5 rounded-2xl border transition-colors ${
+                    padType === 'draft'
+                      ? 'bg-[#203151]/8 dark:bg-[#FFCB15]/12 border-[#203151] dark:border-[#FFCB15]'
+                      : 'bg-transparent border-[#203151]/12 dark:border-white/12 hover:bg-[#EFE9DC]/50 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <History
+                      className={`w-4 h-4 mt-1 shrink-0 ${
+                        padType === 'draft'
+                          ? 'text-[#203151] dark:text-[#FFCB15]'
+                          : 'text-[#203151]/60 dark:text-[#F4F0E8]/60'
+                      }`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[15px] font-semibold">Draft pad</div>
+                      <div className="text-[13px] leading-snug text-[#203151]/70 dark:text-[#F4F0E8]/70 mt-0.5">
+                        Keeps revision history on send. Perfect for brain dumps, staging, or drafting.
+                      </div>
+                      <div className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 mt-1.5">
+                        Restore previous versions anytime
+                      </div>
                     </div>
-                  </button>
-                ))}
+                  </div>
+                </button>
               </div>
-              {privacyMode !== 'standard' && !hasPinConfigured && (
-                <p className="mt-2 text-xs text-[#9E473E] dark:text-[#FFCB15]">
-                  You will be prompted to create a PIN first.
-                </p>
-              )}
             </div>
           )}
 

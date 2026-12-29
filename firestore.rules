@@ -90,6 +90,7 @@ service cloud.firestore {
           'name',
           'color',
           'privacyMode',
+          'keepRevisionHistory',
           'isPinned',
           'isSystemHolding',
           'decoyName',
@@ -110,6 +111,7 @@ service cloud.firestore {
         && data.color.matches('^#[0-9a-fA-F]{6}$')
         && data.privacyMode is string
         && data.privacyMode in ['standard', 'locked', 'hidden']
+        && (!('keepRevisionHistory' in data) || data.keepRevisionHistory is bool)
         && (!('isPinned' in data) || data.isPinned is bool)
         && data.isSystemHolding is bool
         && isValidOptionalString(data, 'decoyName', 80)
@@ -140,6 +142,7 @@ service cloud.firestore {
           'text',
           'links',
           'deadLinks',
+          'revisions',
           'attachments',
           'dateKey',
           'source',
@@ -159,6 +162,19 @@ service cloud.firestore {
           data.deadLinks is list
           && data.deadLinks.size() <= 20
           && (data.deadLinks.size() == 0 || (data.deadLinks[0] is string && data.deadLinks[0].size() <= 2048))
+        ))
+        && (!('revisions' in data) || (
+          data.revisions is list
+          && data.revisions.size() <= 15
+          && (data.revisions.size() == 0 || (
+            data.revisions[0] is map
+            && data.revisions[0].keys().hasAll(['text', 'savedAt'])
+            && data.revisions[0].keys().hasOnly(['text', 'savedAt', 'kind'])
+            && data.revisions[0].text is string
+            && data.revisions[0].text.size() <= 8000
+            && data.revisions[0].savedAt is number
+            && (!('kind' in data.revisions[0]) || (data.revisions[0].kind is string && data.revisions[0].kind in ['edit', 'restore']))
+          ))
         ))
         && data.attachments is list
         && data.attachments.size() <= 10
@@ -214,11 +230,15 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'privacyMode', 'sortOrder', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'privacyMode', 'keepRevisionHistory', 'sortOrder', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'privacyMode', 'isPinned', 'sortOrder', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'privacyMode', 'isPinned', 'keepRevisionHistory', 'sortOrder', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'keepRevisionHistory', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['privacyMode', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['keepRevisionHistory', 'updatedAt'])
         );
       allow delete: if isVerifiedOwner(uid)
         && isValidId(padId)
@@ -244,8 +264,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'revisions', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['deadLinks', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'deadLinks', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'deadLinks', 'revisions', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['revisions', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['notepadId', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['attachments', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'attachments', 'updatedAt'])

@@ -8,6 +8,7 @@ interface UnlockedGalleryProps {
   notepadsById: Record<string, Notepad>;
   loading: boolean;
   driveConnected: boolean;
+  driveReconnecting?: boolean;
   showPrivateToggle: boolean;
   includePrivate: boolean;
   onToggleIncludePrivate: () => void;
@@ -21,6 +22,7 @@ export function UnlockedGallery({
   notepadsById,
   loading,
   driveConnected,
+  driveReconnecting = false,
   showPrivateToggle,
   includePrivate,
   onToggleIncludePrivate,
@@ -92,7 +94,7 @@ export function UnlockedGallery({
 
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6">
         <div className="max-w-5xl mx-auto">
-          {!driveConnected && (
+          {!driveConnected && !driveReconnecting && (
             <div className="mb-5 rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <Cloud className="w-5 h-5 text-[#203151]/70 dark:text-[#FFCB15] shrink-0" />

@@ -1,5 +1,9 @@
 import { DRIVE_VAULT_FOLDER_NAME } from './constants';
-import { clearInMemoryDriveToken, getInMemoryDriveToken } from './firebase';
+import {
+  clearInMemoryDriveToken,
+  getInMemoryDriveToken,
+  refreshGoogleDriveAccessSilently,
+} from './firebase';
 
 const DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size';
@@ -28,20 +32,44 @@ function requireToken(): string {
 
 function handleAuthStatus(status: number): void {
   if (status === 401) {
-    clearInMemoryDriveToken();
+    clearInMemoryDriveToken({ nextState: 'needs_reconnect' });
     throw new DriveUnauthorizedError();
   }
 }
 
-export async function findOrCreateVaultFolder(cachedFolderId?: string): Promise<string> {
-  const token = requireToken();
+async function fetchWithDriveRetry(
+  url: string,
+  init: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> } = {}
+): Promise<Response> {
+  let token = requireToken();
+  const buildHeaders = (t: string): Record<string, string> => ({
+    ...(init.headers || {}),
+    Authorization: `Bearer ${t}`,
+  });
 
+  let res = await fetch(url, { ...init, headers: buildHeaders(token) });
+  if (res.status === 401) {
+    const refreshed = await refreshGoogleDriveAccessSilently({
+      force: true,
+      keepConnectedOnFailure: false,
+    });
+    if (!refreshed) {
+      throw new DriveUnauthorizedError();
+    }
+    token = refreshed;
+    res = await fetch(url, { ...init, headers: buildHeaders(token) });
+    if (res.status === 401) {
+      handleAuthStatus(401);
+    }
+  }
+  return res;
+}
+
+export async function findOrCreateVaultFolder(cachedFolderId?: string): Promise<string> {
   if (cachedFolderId) {
-    const checkRes = await fetch(
-      `${DRIVE_FILES_URL}/${encodeURIComponent(cachedFolderId)}?fields=id,name,trashed,mimeType`,
-      { headers: { Authorization: `Bearer ${token}` } }
+    const checkRes = await fetchWithDriveRetry(
+      `${DRIVE_FILES_URL}/${encodeURIComponent(cachedFolderId)}?fields=id,name,trashed,mimeType`
     );
-    if (checkRes.status === 401) handleAuthStatus(401);
     if (checkRes.ok) {
       const meta = (await checkRes.json()) as { id?: string; trashed?: boolean; mimeType?: string };
       if (meta.id && !meta.trashed && meta.mimeType === 'application/vnd.google-apps.folder') {
@@ -53,10 +81,9 @@ export async function findOrCreateVaultFolder(cachedFolderId?: string): Promise<
   const query = encodeURIComponent(
     `name = '${DRIVE_VAULT_FOLDER_NAME}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
   );
-  const searchRes = await fetch(`${DRIVE_FILES_URL}?q=${query}&fields=files(id,name)&pageSize=5`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  handleAuthStatus(searchRes.status);
+  const searchRes = await fetchWithDriveRetry(
+    `${DRIVE_FILES_URL}?q=${query}&fields=files(id,name)&pageSize=5`
+  );
   if (!searchRes.ok) {
     throw new Error(`Could not query Google Drive folders (${searchRes.status}).`);
   }
@@ -65,10 +92,9 @@ export async function findOrCreateVaultFolder(cachedFolderId?: string): Promise<
     return searchData.files[0].id;
   }
 
-  const createRes = await fetch(`${DRIVE_FILES_URL}?fields=id,name`, {
+  const createRes = await fetchWithDriveRetry(`${DRIVE_FILES_URL}?fields=id,name`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -76,7 +102,6 @@ export async function findOrCreateVaultFolder(cachedFolderId?: string): Promise<
       mimeType: 'application/vnd.google-apps.folder',
     }),
   });
-  handleAuthStatus(createRes.status);
   if (!createRes.ok) {
     throw new Error(`Could not create Notey Vault folder (${createRes.status}).`);
   }
@@ -91,15 +116,14 @@ export interface DriveUploadResult {
   sizeBytes: number;
 }
 
-export function uploadBlobToDrive(
+function sendUploadOnce(
+  token: string,
   blob: Blob,
   name: string,
   mimeType: string,
   folderId: string,
   onProgress?: (percent: number) => void
 ): Promise<DriveUploadResult> {
-  const token = requireToken();
-
   return new Promise((resolve, reject) => {
     const metadata = {
       name,
@@ -121,7 +145,6 @@ export function uploadBlobToDrive(
 
     xhr.onload = () => {
       if (xhr.status === 401) {
-        clearInMemoryDriveToken();
         reject(new DriveUnauthorizedError());
         return;
       }
@@ -153,6 +176,39 @@ export function uploadBlobToDrive(
   });
 }
 
+export async function uploadBlobToDrive(
+  blob: Blob,
+  name: string,
+  mimeType: string,
+  folderId: string,
+  onProgress?: (percent: number) => void
+): Promise<DriveUploadResult> {
+  const token = requireToken();
+  try {
+    return await sendUploadOnce(token, blob, name, mimeType, folderId, onProgress);
+  } catch (err) {
+    if (err instanceof DriveUnauthorizedError) {
+      const refreshed = await refreshGoogleDriveAccessSilently({
+        force: true,
+        keepConnectedOnFailure: false,
+      });
+      if (!refreshed) {
+        clearInMemoryDriveToken({ nextState: 'needs_reconnect' });
+        throw err;
+      }
+      try {
+        return await sendUploadOnce(refreshed, blob, name, mimeType, folderId, onProgress);
+      } catch (retryErr) {
+        if (retryErr instanceof DriveUnauthorizedError) {
+          clearInMemoryDriveToken({ nextState: 'needs_reconnect' });
+        }
+        throw retryErr;
+      }
+    }
+    throw err;
+  }
+}
+
 // In-memory object URL cache for Drive media previews during the current session.
 const previewObjectUrlCache = new Map<string, string>();
 const MAX_CACHED_PREVIEWS = 60;
@@ -163,12 +219,9 @@ export function clearDrivePreviewCache(): void {
 }
 
 export async function fetchDriveFileBlob(driveFileId: string): Promise<Blob> {
-  const token = requireToken();
-  const res = await fetch(
-    `${DRIVE_FILES_URL}/${encodeURIComponent(driveFileId)}?alt=media`,
-    { headers: { Authorization: `Bearer ${token}` } }
+  const res = await fetchWithDriveRetry(
+    `${DRIVE_FILES_URL}/${encodeURIComponent(driveFileId)}?alt=media`
   );
-  handleAuthStatus(res.status);
   if (!res.ok) {
     throw new Error(`Could not load file from Google Drive (${res.status}).`);
   }
@@ -207,12 +260,10 @@ export async function downloadDriveFile(driveFileId: string, fileName: string): 
 }
 
 export async function deleteDriveFile(driveFileId: string): Promise<void> {
-  const token = requireToken();
-  const res = await fetch(`${DRIVE_FILES_URL}/${encodeURIComponent(driveFileId)}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  handleAuthStatus(res.status);
+  const res = await fetchWithDriveRetry(
+    `${DRIVE_FILES_URL}/${encodeURIComponent(driveFileId)}`,
+    { method: 'DELETE' }
+  );
   if (!res.ok && res.status !== 404) {
     throw new Error(`Could not delete Google Drive file (${res.status}).`);
   }

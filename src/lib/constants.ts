@@ -9,12 +9,14 @@ export const MAX_NOTE_TEXT_LEN = 8000;
 export const MAX_NOTEPAD_NAME_LEN = 80;
 export const MAX_ATTACHMENTS_PER_NOTE = 10;
 export const MAX_LINKS_PER_NOTE = 20;
+export const MAX_REVISIONS_PER_NOTE = 15;
 export const PAGE_SIZE = 40;
 export const PADS_VIEW_MODE_STORAGE_KEY = 'notey:padsViewMode';
 export const BIOMETRIC_ENABLED_STORAGE_KEY = 'notey:biometricEnabled';
 export const DEFAULT_LINK_VIEW_MODE_STORAGE_KEY = 'notey:defaultLinkViewMode';
 export const AUTO_SPLIT_LINKS_STORAGE_KEY = 'notey:autoSplitLinks';
 export const OPEN_HOLDING_ON_SHARE_STORAGE_KEY = 'notey:openHoldingOnShare';
+export const DRIVE_AUTO_CONNECT_STORAGE_PREFIX = 'notey:driveAutoConnect:';
 
 export const PIN_DEFAULT_ITERATIONS = 150000;
 
