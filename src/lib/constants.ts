@@ -11,6 +11,7 @@ export const MAX_ATTACHMENTS_PER_NOTE = 10;
 export const MAX_LINKS_PER_NOTE = 20;
 export const PAGE_SIZE = 40;
 export const PADS_VIEW_MODE_STORAGE_KEY = 'notey:padsViewMode';
+export const BIOMETRIC_ENABLED_STORAGE_KEY = 'notey:biometricEnabled';
 
 export const PIN_DEFAULT_ITERATIONS = 150000;
 

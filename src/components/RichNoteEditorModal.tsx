@@ -146,18 +146,18 @@ export function RichNoteEditorModal({
       onClick={requestClose}
     >
       <div
-        className="w-full h-[92dvh] sm:h-[82vh] sm:max-w-5xl flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 shadow-2xl overflow-hidden animate-sheet-up"
+        className="w-full h-[94dvh] sm:h-[82dvh] sm:max-h-[calc(100dvh-2rem)] sm:max-w-5xl flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 shadow-2xl overflow-hidden animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="shrink-0 px-4 sm:px-5 pt-3 pb-2.5 border-b border-[#203151]/10 dark:border-white/10 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold truncate">
+        <div className="shrink-0 px-3 sm:px-5 pt-3 pb-2.5 border-b border-[#203151]/10 dark:border-white/10 flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[15px] sm:text-base font-semibold truncate">
               {mode === 'edit' ? 'Edit note' : `New note in ${notepadName}`}
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Write / Preview segmented toggle on mobile */}
             <div
               role="group"
@@ -252,22 +252,22 @@ export function RichNoteEditorModal({
 
         {/* Inline Discard Confirmation Bar */}
         {confirmDiscard && (
-          <div className="shrink-0 px-4 sm:px-5 py-2.5 bg-[#9E473E]/12 dark:bg-[#9E473E]/25 border-t border-[#9E473E]/20 flex items-center justify-between gap-3 text-xs">
+          <div className="shrink-0 px-3 sm:px-5 py-2.5 bg-[#9E473E]/12 dark:bg-[#9E473E]/25 border-t border-[#9E473E]/20 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-medium text-[#7A3028] dark:text-[#F7C7C2]">
               Discard unsaved changes?
             </span>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
               <button
                 type="button"
                 onClick={() => setConfirmDiscard(false)}
-                className="min-h-[34px] px-3 rounded-lg bg-[#FFFDF9] dark:bg-[#2A2A2A] font-medium"
+                className="min-h-[34px] px-3 rounded-lg bg-[#FFFDF9] dark:bg-[#2A2A2A] font-medium whitespace-nowrap"
               >
                 Keep editing
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-[34px] px-3 rounded-lg bg-[#9E473E] text-[#FFFDF9] font-semibold"
+                className="min-h-[34px] px-3 rounded-lg bg-[#9E473E] text-[#FFFDF9] font-semibold whitespace-nowrap"
               >
                 Discard
               </button>
@@ -276,16 +276,16 @@ export function RichNoteEditorModal({
         )}
 
         {/* Footer */}
-        <div className="shrink-0 px-4 sm:px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] border-t border-[#203151]/10 dark:border-white/10 bg-[#FFFDF9] dark:bg-[#1E1E1E] flex items-center justify-between gap-3">
+        <div className="shrink-0 px-3 sm:px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] border-t border-[#203151]/10 dark:border-white/10 bg-[#FFFDF9] dark:bg-[#1E1E1E] flex flex-wrap items-center justify-between gap-2.5">
           <span className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums whitespace-nowrap">
             {draft.length} / {MAX_NOTE_TEXT_LEN}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
               disabled={busy}
               onClick={requestClose}
-              className="min-h-[42px] px-4 rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] text-sm font-medium hover:opacity-90 disabled:opacity-50"
+              className="min-h-[42px] px-4 rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] text-sm font-medium hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
             >
               Cancel
             </button>

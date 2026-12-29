@@ -41,8 +41,8 @@ export function UnlockedGallery({
   return (
     <div className="flex flex-col h-full bg-[#F7F3EB] dark:bg-[#121212]">
       <div className="shrink-0 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
-        <div className="max-w-5xl mx-auto h-[52px] px-4 sm:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-baseline gap-2 min-w-0">
+        <div className="max-w-5xl mx-auto h-[52px] px-3 sm:px-6 flex items-center justify-between gap-2">
+          <div className="flex items-baseline gap-2 min-w-0 flex-1">
             <h1 className="text-[15px] sm:text-base font-semibold truncate">Media</h1>
             {!loading && mediaItems.length > 0 && (
               <span className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums shrink-0">
@@ -50,13 +50,13 @@ export function UnlockedGallery({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {showPrivateToggle && (
               <button
                 type="button"
                 onClick={onToggleIncludePrivate}
                 aria-pressed={includePrivate}
-                className={`h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                className={`h-9 px-2.5 sm:px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                   includePrivate
                     ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#121212]'
                     : 'bg-[#EFE9DC] dark:bg-[#121212] text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#E4DCCB] dark:hover:bg-white/10'
@@ -64,13 +64,15 @@ export function UnlockedGallery({
               >
                 {includePrivate ? (
                   <>
-                    <Eye className="w-3.5 h-3.5" />
-                    Private shown
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Private shown</span>
+                    <span className="sm:hidden">Private</span>
                   </>
                 ) : (
                   <>
-                    <EyeOff className="w-3.5 h-3.5" />
-                    Show private
+                    <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Show private</span>
+                    <span className="sm:hidden">Private</span>
                   </>
                 )}
               </button>
@@ -80,7 +82,7 @@ export function UnlockedGallery({
               onClick={onRefresh}
               aria-label="Refresh gallery"
               title="Refresh gallery"
-              className="w-9 h-9 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
+              className="w-9 h-9 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors shrink-0"
             >
               <RefreshCw className={`w-[18px] h-[18px] ${loading ? 'animate-spin' : ''}`} />
             </button>

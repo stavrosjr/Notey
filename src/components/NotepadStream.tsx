@@ -10,6 +10,7 @@ import {
   Globe,
   Link2Off,
   Lock,
+  MoreVertical,
   Paperclip,
   Search,
   Send,
@@ -69,6 +70,7 @@ interface NotepadStreamProps {
   onOpenAttachment: (note: NoteItem, attachment: NoteAttachment) => void;
   onRetryQueue: () => void;
   migratingLinks?: boolean;
+  biometricActive?: boolean;
   backHandlerRef?: MutableRefObject<(() => boolean) | null>;
 }
 
@@ -111,6 +113,7 @@ export function NotepadStream({
   onOpenAttachment,
   onRetryQueue,
   migratingLinks = false,
+  biometricActive = false,
   backHandlerRef,
 }: NotepadStreamProps) {
   const [draftText, setDraftText] = useState('');
@@ -120,6 +123,7 @@ export function NotepadStream({
   const [isDragging, setIsDragging] = useState(false);
   const [linkViewMode, setLinkViewMode] = useState<'split' | 'daily'>('split');
   const [privacyMenuOpen, setPrivacyMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
   const [cleanupBusy, setCleanupBusy] = useState(false);
 
@@ -136,12 +140,14 @@ export function NotepadStream({
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
   const privacyMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Reset transient overlays when switching notepads.
   useEffect(() => {
     setLinkViewMode('split');
     setCleanupModalOpen(false);
     setPrivacyMenuOpen(false);
+    setMoreMenuOpen(false);
     setComposerLangMenuOpen(false);
     setRichEditorOpen(false);
   }, [notepad.id]);
@@ -162,6 +168,10 @@ export function NotepadStream({
         setComposerExpanded(false);
         return true;
       }
+      if (moreMenuOpen) {
+        setMoreMenuOpen(false);
+        return true;
+      }
       if (privacyMenuOpen) {
         setPrivacyMenuOpen(false);
         return true;
@@ -177,6 +187,7 @@ export function NotepadStream({
     cleanupBusy,
     composerLangMenuOpen,
     composerExpanded,
+    moreMenuOpen,
     privacyMenuOpen,
   ]);
 
@@ -198,6 +209,25 @@ export function NotepadStream({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [privacyMenuOpen]);
+
+  // Close mobile overflow menu on outside click or Escape
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   const isLockedAndSealed =
     (notepad.privacyMode === 'locked' || notepad.privacyMode === 'hidden') && !isUnlocked;
@@ -401,35 +431,35 @@ export function NotepadStream({
       }}
     >
       {/* Contextual Sub-view Toolbar */}
-      <div className="shrink-0 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
-        <div className="max-w-5xl mx-auto h-[52px] px-3 sm:px-6 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+      <div className="shrink-0 z-20 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
+        <div className="max-w-5xl mx-auto h-[52px] px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
             {onBack && (
               <button
                 type="button"
                 onClick={onBack}
                 aria-label="Back to notepads"
-                className="md:hidden w-9 h-9 -ml-1 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors shrink-0"
+                className="md:hidden w-9 h-9 -ml-0.5 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors shrink-0"
               >
                 <ArrowLeft className="w-[18px] h-[18px]" />
               </button>
             )}
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <span
-                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-white text-xs font-semibold ${
+                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center shrink-0 text-white text-xs font-semibold ${
                   notepad.isSystemHolding ? 'bg-[#203151] dark:bg-[#2E2E2E]' : ''
                 }`}
                 style={notepad.isSystemHolding ? undefined : { backgroundColor: notepad.color }}
               >
                 {notepad.privacyMode === 'hidden' ? (
-                  <EyeOff className="w-4 h-4" />
+                  <EyeOff className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 ) : notepad.privacyMode === 'locked' ? (
-                  <Lock className="w-4 h-4" />
+                  <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 ) : (
                   headerTitle.slice(0, 1).toUpperCase()
                 )}
               </span>
-              <h1 className="text-[15px] sm:text-base font-semibold leading-tight truncate">
+              <h1 className="text-[14px] sm:text-base font-semibold leading-tight truncate">
                 {headerTitle}
               </h1>
             </div>
@@ -440,11 +470,14 @@ export function NotepadStream({
               <div className="relative" ref={privacyMenuRef}>
                 <button
                   type="button"
-                  onClick={() => setPrivacyMenuOpen((o) => !o)}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setPrivacyMenuOpen((o) => !o);
+                  }}
                   aria-haspopup="menu"
                   aria-expanded={privacyMenuOpen}
                   aria-label={`Privacy mode: ${activePrivacyOption.label}`}
-                  className={`h-9 px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`h-9 px-2 sm:px-2.5 rounded-xl inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                     notepad.privacyMode === 'standard'
                       ? 'bg-[#EFE9DC] dark:bg-[#121212] text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#E4DCCB] dark:hover:bg-white/10'
                       : 'bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212]'
@@ -457,7 +490,7 @@ export function NotepadStream({
                 {privacyMenuOpen && (
                   <div
                     role="menu"
-                    className="absolute right-0 mt-1.5 w-56 rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/12 dark:border-white/12 shadow-xl p-1.5 z-40 animate-fade-in"
+                    className="absolute right-0 mt-1.5 w-56 max-w-[calc(100vw-1.5rem)] max-h-[65dvh] overflow-y-auto rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/12 dark:border-white/12 shadow-xl p-1.5 z-40 animate-fade-in"
                   >
                     {PRIVACY_MODE_OPTIONS.map(({ id, label, desc, Icon }) => {
                       const selected = notepad.privacyMode === id;
@@ -481,7 +514,7 @@ export function NotepadStream({
                         >
                           <Icon className="w-4 h-4 mt-0.5 shrink-0" />
                           <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold flex items-center justify-between">
+                            <div className="text-xs font-semibold flex items-center justify-between gap-2">
                               <span>{label}</span>
                               {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
                             </div>
@@ -505,7 +538,7 @@ export function NotepadStream({
                 <button
                   type="button"
                   onClick={() => setLinkViewMode('split')}
-                  className={`h-8 px-2.5 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`h-8 px-2 sm:px-2.5 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap ${
                     linkViewMode === 'split'
                       ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] font-semibold shadow-sm'
                       : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
@@ -516,7 +549,7 @@ export function NotepadStream({
                 <button
                   type="button"
                   onClick={() => setLinkViewMode('daily')}
-                  className={`h-8 px-2.5 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`h-8 px-2 sm:px-2.5 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap ${
                     linkViewMode === 'daily'
                       ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] font-semibold shadow-sm'
                       : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
@@ -526,42 +559,112 @@ export function NotepadStream({
                 </button>
               </div>
             )}
+
+            {/* Desktop inline secondary actions */}
             {!isLockedAndSealed && (
-              <button
-                type="button"
-                onClick={() => onToggleSearch(!searchOpen)}
-                aria-label="Search in notepad"
-                title="Search in notepad"
-                className={`w-9 h-9 flex items-center justify-center rounded-xl transition-colors ${
-                  searchOpen
-                    ? 'bg-[#EFE9DC] dark:bg-white/12 text-[#203151] dark:text-[#FFCB15]'
-                    : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
-                }`}
-              >
-                <Search className="w-[18px] h-[18px]" />
-              </button>
+              <div className="hidden sm:flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onToggleSearch(!searchOpen)}
+                  aria-label="Search in notepad"
+                  title="Search in notepad"
+                  className={`w-9 h-9 flex items-center justify-center rounded-xl transition-colors ${
+                    searchOpen
+                      ? 'bg-[#EFE9DC] dark:bg-white/12 text-[#203151] dark:text-[#FFCB15]'
+                      : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                  }`}
+                >
+                  <Search className="w-[18px] h-[18px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onEditNotepad}
+                  aria-label="Notepad options"
+                  title="Notepad options"
+                  className="w-9 h-9 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
+                >
+                  <SlidersHorizontal className="w-[18px] h-[18px]" />
+                </button>
+                {!notepad.isSystemHolding && (
+                  <button
+                    type="button"
+                    onClick={onRequestDeleteNotepad}
+                    aria-label="Delete notepad"
+                    title="Delete notepad"
+                    className="w-9 h-9 flex items-center justify-center rounded-xl text-[#9E473E] dark:text-[#F7A49B] hover:bg-[#9E473E]/10 transition-colors"
+                  >
+                    <Trash2 className="w-[17px] h-[17px]" />
+                  </button>
+                )}
+              </div>
             )}
+
+            {/* Mobile overflow menu for secondary actions so toolbar never clips at 320px */}
             {!isLockedAndSealed && (
-              <button
-                type="button"
-                onClick={onEditNotepad}
-                aria-label="Notepad options"
-                title="Notepad options"
-                className="w-9 h-9 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
-              >
-                <SlidersHorizontal className="w-[18px] h-[18px]" />
-              </button>
-            )}
-            {!notepad.isSystemHolding && !isLockedAndSealed && (
-              <button
-                type="button"
-                onClick={onRequestDeleteNotepad}
-                aria-label="Delete notepad"
-                title="Delete notepad"
-                className="w-9 h-9 flex items-center justify-center rounded-xl text-[#9E473E] dark:text-[#F7A49B] hover:bg-[#9E473E]/10 transition-colors"
-              >
-                <Trash2 className="w-[17px] h-[17px]" />
-              </button>
+              <div className="relative sm:hidden" ref={moreMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrivacyMenuOpen(false);
+                    setMoreMenuOpen((o) => !o);
+                  }}
+                  aria-label="Notepad actions"
+                  aria-haspopup="menu"
+                  aria-expanded={moreMenuOpen}
+                  className={`w-9 h-9 flex items-center justify-center rounded-xl transition-colors ${
+                    searchOpen || moreMenuOpen
+                      ? 'bg-[#EFE9DC] dark:bg-white/12 text-[#203151] dark:text-[#FFCB15]'
+                      : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                  }`}
+                >
+                  <MoreVertical className="w-[18px] h-[18px]" />
+                </button>
+                {moreMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-1.5 w-48 max-w-[calc(100vw-1.5rem)] max-h-[65dvh] overflow-y-auto rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/12 dark:border-white/12 shadow-xl p-1.5 z-40 animate-fade-in"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onToggleSearch(!searchOpen);
+                      }}
+                      className="w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-sm font-medium hover:bg-[#EFE9DC]/65 dark:hover:bg-white/8"
+                    >
+                      <Search className="w-4 h-4 shrink-0" />
+                      <span>{searchOpen ? 'Close search' : 'Search notes'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onEditNotepad();
+                      }}
+                      className="w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-sm font-medium hover:bg-[#EFE9DC]/65 dark:hover:bg-white/8"
+                    >
+                      <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                      <span>Notepad options</span>
+                    </button>
+                    {!notepad.isSystemHolding && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          onRequestDeleteNotepad();
+                        }}
+                        className="w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-sm font-medium text-[#9E473E] dark:text-[#F7A49B] hover:bg-[#9E473E]/10"
+                      >
+                        <Trash2 className="w-4 h-4 shrink-0" />
+                        <span>Delete notepad</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -578,13 +681,13 @@ export function NotepadStream({
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
               placeholder={`Search inside ${notepad.name}…`}
-              className="flex-1 bg-transparent text-sm focus:outline-none min-h-[36px]"
+              className="flex-1 min-w-0 bg-transparent text-sm focus:outline-none min-h-[36px]"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => onSearchQueryChange('')}
-                className="text-xs text-[#203151]/60 dark:text-[#F4F0E8]/60 px-2"
+                className="text-xs text-[#203151]/60 dark:text-[#F4F0E8]/60 px-2 shrink-0"
               >
                 Clear
               </button>
@@ -596,7 +699,7 @@ export function NotepadStream({
                 onToggleSearch(false);
               }}
               aria-label="Close search"
-              className="w-9 h-9 flex items-center justify-center rounded-xl hover:bg-[#EFE9DC] dark:hover:bg-white/10"
+              className="w-9 h-9 flex items-center justify-center rounded-xl hover:bg-[#EFE9DC] dark:hover:bg-white/10 shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -607,7 +710,7 @@ export function NotepadStream({
       {/* Link Cleanup / Migration Bar */}
       {!isLockedAndSealed &&
         (migratingLinks || deadStandaloneIds.length > 0 || duplicateIdList.length > 0) && (
-          <div className="shrink-0 px-3 sm:px-5 py-2 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 border-b border-[#203151]/10 dark:border-white/10 flex items-center justify-between gap-2 text-xs">
+          <div className="shrink-0 px-3 sm:px-5 py-2 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 border-b border-[#203151]/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="min-w-0 flex items-center gap-2 text-[#203151]/75 dark:text-[#F4F0E8]/75 truncate tabular-nums">
               {migratingLinks ? (
                 <span>Splitting bulk links into individual messages…</span>
@@ -632,9 +735,9 @@ export function NotepadStream({
               <button
                 type="button"
                 onClick={() => setCleanupModalOpen(true)}
-                className="min-h-[32px] px-3 rounded-lg bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="min-h-[32px] px-3 rounded-lg bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ml-auto"
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 Clean up ({combinedCleanupIds.length})
               </button>
             )}
@@ -643,17 +746,17 @@ export function NotepadStream({
 
       {/* Locked Gate */}
       {isLockedAndSealed && (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-[#EFE9DC] dark:bg-[#1E1E1E] flex items-center justify-center">
+        <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center p-6 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-[#EFE9DC] dark:bg-[#1E1E1E] flex items-center justify-center shrink-0">
             <Lock className="w-7 h-7 text-[#203151] dark:text-[#FFCB15]" />
           </div>
-          <h2 className="mt-4 text-lg font-semibold">{notepad.name} is locked</h2>
+          <h2 className="mt-4 text-lg font-semibold break-words max-w-full">{notepad.name} is locked</h2>
           <button
             type="button"
             onClick={onRequestUnlock}
             className="mt-5 min-h-[46px] px-6 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-sm font-semibold"
           >
-            Unlock with PIN
+            {biometricActive ? 'Unlock with fingerprint or PIN' : 'Unlock with PIN'}
           </button>
         </div>
       )}
@@ -917,12 +1020,12 @@ export function NotepadStream({
                                 </>
                               )}
 
-                              <div className="mt-2 pt-1.5 flex items-center justify-between gap-2 text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55">
-                                <span className="tabular-nums">
+                              <div className="mt-2 pt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55">
+                                <span className="tabular-nums min-w-0">
                                   {formatTimeOnly(note.createdAt)}
                                   {note.source !== 'composer' ? ' · Shared' : ''}
                                 </span>
-                                <div className="flex items-center gap-0.5 -mr-1.5">
+                                <div className="flex items-center gap-0.5 -mr-1.5 ml-auto shrink-0">
                                   {note.text && (
                                     <button
                                       type="button"
@@ -1044,7 +1147,7 @@ export function NotepadStream({
                 </div>
               )}
 
-              <div className="flex items-end gap-1.5 sm:gap-2">
+              <div className="flex items-end gap-1.5 sm:gap-2 min-w-0">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1059,7 +1162,7 @@ export function NotepadStream({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   aria-label="Attach files"
-                  className="min-w-[44px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] flex items-center justify-center shrink-0 hover:opacity-90"
+                  className="min-w-[40px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] flex items-center justify-center shrink-0 hover:opacity-90"
                 >
                   <Paperclip className="w-5 h-5" />
                 </button>
@@ -1072,7 +1175,7 @@ export function NotepadStream({
                   aria-label={composerExpanded ? 'Collapse formatting toolbar' : 'Expand formatting toolbar'}
                   aria-expanded={composerExpanded}
                   title={composerExpanded ? 'Collapse composer' : 'Format & code'}
-                  className={`min-w-[44px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                  className={`min-w-[40px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                     composerExpanded
                       ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#363636] dark:text-[#FFCB15]'
                       : 'bg-[#EFE9DC] dark:bg-[#2A2A2A] hover:opacity-90'
@@ -1096,7 +1199,7 @@ export function NotepadStream({
                       ? 'Write Markdown or paste code… (Ctrl+Enter to send)'
                       : `Write to ${notepad.name}…`
                   }
-                  className={`flex-1 min-w-0 rounded-xl bg-[#F7F3EB] dark:bg-[#121212] border border-[#203151]/12 dark:border-white/12 px-3.5 py-2.5 leading-snug resize-none focus:outline-none focus:ring-2 focus:ring-[#203151] dark:focus:ring-[#FFCB15] ${
+                  className={`flex-1 min-w-0 rounded-xl bg-[#F7F3EB] dark:bg-[#121212] border border-[#203151]/12 dark:border-white/12 px-3 sm:px-3.5 py-2.5 leading-snug resize-none focus:outline-none focus:ring-2 focus:ring-[#203151] dark:focus:ring-[#FFCB15] ${
                     composerExpanded
                       ? 'min-h-[104px] max-h-56 text-[14px] font-mono'
                       : 'min-h-[44px] sm:min-h-[46px] max-h-32 text-[15px]'
@@ -1107,7 +1210,7 @@ export function NotepadStream({
                   disabled={sending || (!draftText.trim() && stagedFiles.length === 0)}
                   onClick={() => void handleSend()}
                   aria-label="Send note"
-                  className="min-w-[44px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] flex items-center justify-center shrink-0 disabled:opacity-40 transition-opacity"
+                  className="min-w-[40px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] flex items-center justify-center shrink-0 disabled:opacity-40 transition-opacity"
                 >
                   <Send className="w-4 h-4" />
                 </button>

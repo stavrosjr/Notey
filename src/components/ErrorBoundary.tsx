@@ -33,8 +33,8 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center p-6 bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8]">
-          <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-6 shadow-sm">
+        <div className="h-[100dvh] overflow-y-auto flex items-center justify-center p-4 sm:p-6 pt-safe pb-safe bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8]">
+          <div className="w-full max-w-md my-auto rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-6 shadow-sm">
             <h1 className="text-xl font-semibold">Something went wrong</h1>
             <p className="mt-2 text-sm text-[#203151]/75 dark:text-[#F4F0E8]/75 break-words">
               {this.state.message}

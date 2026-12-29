@@ -42,14 +42,14 @@ export function OverallSearchView({
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
               placeholder="Search notes, links, or filenames…"
-              className="flex-1 bg-transparent text-[15px] focus:outline-none"
+              className="flex-1 min-w-0 bg-transparent text-[15px] focus:outline-none"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => onQueryChange('')}
                 aria-label="Clear search"
-                className="w-8 h-8 -mr-1 flex items-center justify-center rounded-lg hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
+                className="w-8 h-8 -mr-1 flex items-center justify-center rounded-lg hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>

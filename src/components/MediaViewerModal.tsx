@@ -108,22 +108,22 @@ export function MediaViewerModal({
       role="dialog"
       aria-modal="true"
     >
-      <div className="flex items-center justify-between gap-3 px-4 h-14 border-b border-white/10 shrink-0">
-        <div className="min-w-0">
+      <div className="flex items-center justify-between gap-2 px-3 sm:px-4 min-h-14 py-1.5 border-b border-white/10 shrink-0">
+        <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold truncate">{attachment.name}</div>
-          <div className="text-xs text-[#F4F0E8]/60 tabular-nums">
+          <div className="text-xs text-[#F4F0E8]/60 tabular-nums truncate">
             {formatBytes(attachment.sizeBytes)}
             {attachment.width && attachment.height
               ? ` · ${attachment.width}×${attachment.height}`
               : ''}
           </div>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <button
             type="button"
             onClick={() => void handleDownload()}
             aria-label="Download"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-white/10"
+            className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center rounded-xl hover:bg-white/10"
           >
             <Download className="w-5 h-5" />
           </button>
@@ -132,7 +132,7 @@ export function MediaViewerModal({
               type="button"
               onClick={onMoveNote}
               aria-label="Move note"
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-white/10"
+              className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center rounded-xl hover:bg-white/10"
             >
               <FolderInput className="w-5 h-5" />
             </button>
@@ -142,7 +142,7 @@ export function MediaViewerModal({
               type="button"
               onClick={onRequestDelete}
               aria-label="Delete file"
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#F7A49B] hover:bg-white/10"
+              className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center rounded-xl text-[#F7A49B] hover:bg-white/10"
             >
               <Trash2 className="w-5 h-5" />
             </button>
@@ -151,14 +151,14 @@ export function MediaViewerModal({
             type="button"
             onClick={onClose}
             aria-label="Close viewer"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-white/10"
+            className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center rounded-xl hover:bg-white/10"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 flex items-center justify-center p-4 overflow-auto">
+      <div className="flex-1 min-h-0 flex items-center justify-center p-4 overflow-auto">
         {loading && <p className="text-sm text-[#F4F0E8]/70">Loading full resolution…</p>}
 
         {!loading && error && (

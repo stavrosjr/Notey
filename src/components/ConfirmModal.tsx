@@ -25,33 +25,33 @@ export function ConfirmModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4 animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 backdrop-blur-[2px] p-4 animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
       onClick={onCancel}
     >
       <div
-        className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-6 shadow-xl animate-sheet-up"
+        className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto my-auto rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-5 sm:p-6 shadow-xl animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
-          <h2 id="confirm-modal-title" className="text-lg font-semibold leading-snug">
+          <h2 id="confirm-modal-title" className="text-lg font-semibold leading-snug min-w-0 break-words">
             {title}
           </h2>
           <button
             type="button"
             onClick={onCancel}
             aria-label="Close"
-            className="min-w-[40px] min-h-[40px] -mt-1.5 -mr-2 flex items-center justify-center rounded-xl text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10"
+            className="min-w-[40px] min-h-[40px] -mt-1.5 -mr-2 flex items-center justify-center rounded-xl text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10 shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
-        <p className="mt-2.5 text-sm leading-relaxed text-[#203151]/75 dark:text-[#F4F0E8]/75">
+        <p className="mt-2.5 text-sm leading-relaxed text-[#203151]/75 dark:text-[#F4F0E8]/75 break-words">
           {description}
         </p>
-        <div className="mt-6 flex items-center justify-end gap-2.5">
+        <div className="mt-6 flex flex-wrap items-center justify-end gap-2.5">
           <button
             type="button"
             disabled={busy}

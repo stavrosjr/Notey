@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { BiometryType } from '@capgo/capacitor-native-biometric';
 import type { User } from 'firebase/auth';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
@@ -30,6 +31,15 @@ import { UnlockedGallery } from './components/UnlockedGallery';
 import { useBackNavigation } from './hooks/useBackNavigation';
 import { useLongPress } from './hooks/useLongPress';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import {
+  checkBiometricAvailability,
+  isAndroidNative,
+  readBiometricEnabledPreference,
+  subscribeBiometricChanges,
+  verifyWithBiometrics,
+  writeBiometricEnabledPreference,
+  type BiometricStatus,
+} from './lib/biometrics';
 import {
   extractLinks,
   generateSafeId,
@@ -191,6 +201,20 @@ function NoteyShell() {
   const [pendingPinIntent, setPendingPinIntent] = useState<PendingPinIntent>({
     kind: 'reveal_private',
   });
+
+  // Native Android biometric unlock state
+  const [biometricStatus, setBiometricStatus] = useState<BiometricStatus>(() => ({
+    isNativeAndroid: isAndroidNative(),
+    isAvailable: false,
+    biometryType: BiometryType.NONE,
+    label: 'Fingerprint',
+  }));
+  const [biometricEnabled, setBiometricEnabled] = useState<boolean>(() =>
+    readBiometricEnabledPreference()
+  );
+  const [biometricBusy, setBiometricBusy] = useState(false);
+  const [biometricToggleBusy, setBiometricToggleBusy] = useState(false);
+  const biometricBusyRef = useRef(false);
 
   const [notepadEditorOpen, setNotepadEditorOpen] = useState(false);
   const [editingNotepad, setEditingNotepad] = useState<Notepad | null>(null);
@@ -405,8 +429,31 @@ function NoteyShell() {
     };
   }, [resetIdleLockTimer]);
 
+  // Check native Android biometric availability and listen for enrollment changes
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+    void checkBiometricAvailability().then((status) => {
+      if (active) setBiometricStatus(status);
+    });
+    void subscribeBiometricChanges((status) => {
+      if (active) setBiometricStatus(status);
+    }).then((fn) => {
+      if (active) {
+        unsubscribe = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, []);
+
   useEffect(() => {
     const onVisibility = () => {
+      if (biometricBusyRef.current) return;
       if (
         document.hidden &&
         (settings?.lockOnHide ?? true) &&
@@ -1054,6 +1101,98 @@ function NoteyShell() {
     }
   };
 
+  const completeVaultUnlock = useCallback(() => {
+    setPinModalOpen(false);
+    setPinModalError(null);
+    if (pendingPinIntent.kind === 'unlock_notepad') {
+      setUnlockedNotepadIds((prev) => {
+        const next = new Set(prev);
+        next.add(pendingPinIntent.padId);
+        return next;
+      });
+    } else {
+      setIsPrivateRevealed(true);
+      showToast('Unlocked');
+    }
+    resetIdleLockTimer();
+  }, [pendingPinIntent, showToast, resetIdleLockTimer]);
+
+  const handleBiometricUnlock = useCallback(async () => {
+    if (biometricBusyRef.current || !hasPinConfigured || !biometricEnabled || !biometricStatus.isAvailable) {
+      return;
+    }
+    biometricBusyRef.current = true;
+    setBiometricBusy(true);
+    setPinModalError(null);
+    try {
+      const targetName =
+        pendingPinIntent.kind === 'unlock_notepad'
+          ? notepadsById[pendingPinIntent.padId]?.name || 'notepad'
+          : 'Notey';
+      const result = await verifyWithBiometrics({
+        title: `Unlock ${targetName}`,
+        subtitle: 'Confirm your identity',
+        description: `Use ${biometricStatus.label.toLowerCase()} or tap Use PIN.`,
+        negativeButtonText: 'Use PIN',
+      });
+      if (result.success) {
+        completeVaultUnlock();
+      } else if (!result.cancelled && result.errorMessage) {
+        setPinModalError(result.errorMessage);
+      }
+    } finally {
+      biometricBusyRef.current = false;
+      setBiometricBusy(false);
+    }
+  }, [
+    hasPinConfigured,
+    biometricEnabled,
+    biometricStatus.isAvailable,
+    biometricStatus.label,
+    pendingPinIntent,
+    notepadsById,
+    completeVaultUnlock,
+  ]);
+
+  const handleToggleBiometric = useCallback(
+    async (enabled: boolean) => {
+      if (!enabled) {
+        writeBiometricEnabledPreference(false);
+        setBiometricEnabled(false);
+        showToast('Fingerprint unlock disabled');
+        return;
+      }
+      if (!hasPinConfigured) {
+        showToast('Set a PIN first');
+        return;
+      }
+      if (!biometricStatus.isAvailable || biometricBusyRef.current) {
+        return;
+      }
+      biometricBusyRef.current = true;
+      setBiometricToggleBusy(true);
+      try {
+        const result = await verifyWithBiometrics({
+          title: 'Enable Fingerprint Unlock',
+          subtitle: 'Confirm your identity',
+          description: 'Verify to unlock Notey with your fingerprint.',
+          negativeButtonText: 'Cancel',
+        });
+        if (result.success) {
+          writeBiometricEnabledPreference(true);
+          setBiometricEnabled(true);
+          showToast('Fingerprint unlock enabled');
+        } else if (!result.cancelled && result.errorMessage) {
+          showToast(result.errorMessage);
+        }
+      } finally {
+        biometricBusyRef.current = false;
+        setBiometricToggleBusy(false);
+      }
+    },
+    [hasPinConfigured, biometricStatus.isAvailable, showToast]
+  );
+
   const handlePinSubmit = async (pin: string) => {
     if (!user || !settings) return;
     setPinModalBusy(true);
@@ -1092,18 +1231,7 @@ function NoteyShell() {
         return;
       }
 
-      setPinModalOpen(false);
-      if (pendingPinIntent.kind === 'unlock_notepad') {
-        setUnlockedNotepadIds((prev) => {
-          const next = new Set(prev);
-          next.add(pendingPinIntent.padId);
-          return next;
-        });
-      } else {
-        setIsPrivateRevealed(true);
-        showToast('Unlocked');
-      }
-      resetIdleLockTimer();
+      completeVaultUnlock();
     } catch (err) {
       setPinModalError(err instanceof Error ? err.message : 'PIN check failed.');
     } finally {
@@ -1419,7 +1547,7 @@ function NoteyShell() {
   // Early returns AFTER all hooks.
   if (!authReady) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8]">
+      <div className="h-[100dvh] overflow-y-auto flex items-center justify-center p-6 bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8] pt-safe pb-safe">
         <div className="text-sm font-medium opacity-70">Loading Notey…</div>
       </div>
     );
@@ -1437,7 +1565,7 @@ function NoteyShell() {
 
   if (bootstrapping || !settings || !activeNotepad) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8]">
+      <div className="h-[100dvh] overflow-y-auto flex items-center justify-center p-6 bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8] pt-safe pb-safe">
         <div className="text-sm font-medium opacity-70">Opening Notey…</div>
       </div>
     );
@@ -1811,16 +1939,16 @@ function NoteyShell() {
                 type="button"
                 onClick={() => handleSelectTab(id)}
                 aria-current={active ? 'page' : undefined}
-                className={`relative h-11 px-1 flex items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`relative h-12 sm:h-11 px-1 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-[11px] sm:text-xs font-medium min-w-0 transition-colors ${
                   active
                     ? 'text-[#203151] dark:text-[#FFCB15] font-semibold'
                     : 'text-[#203151]/58 dark:text-[#F4F0E8]/58'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{label}</span>
+                <span className="truncate max-w-full leading-tight">{label}</span>
                 {active && (
-                  <span className="absolute bottom-0 left-3 right-3 h-[2px] rounded-full bg-[#203151] dark:bg-[#FFCB15]" />
+                  <span className="absolute bottom-0 left-2 right-2 sm:left-3 sm:right-3 h-[2px] rounded-full bg-[#203151] dark:bg-[#FFCB15]" />
                 )}
               </button>
             );
@@ -2139,7 +2267,8 @@ function NoteyShell() {
             onOpenAttachment={(note, attachment) => setViewerTarget({ note, attachment })}
             onRetryQueue={() => void flushMediaQueue()}
             migratingLinks={migratingLinks}
-              backHandlerRef={streamBackHandlerRef}
+            biometricActive={biometricEnabled && biometricStatus.isAvailable && hasPinConfigured}
+            backHandlerRef={streamBackHandlerRef}
             />
           </div>
         )}
@@ -2149,7 +2278,7 @@ function NoteyShell() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] px-4 py-2.5 text-sm font-medium shadow-lg whitespace-nowrap max-w-[92vw] truncate animate-sheet-up"
+          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] px-4 py-2.5 text-sm font-medium shadow-lg text-center leading-snug max-w-[min(92vw,28rem)] break-words animate-sheet-up"
         >
           {toast}
         </div>
@@ -2161,6 +2290,10 @@ function NoteyShell() {
         mode={pinModalMode}
         busy={pinModalBusy}
         error={pinModalError}
+        biometricAvailable={biometricEnabled && biometricStatus.isAvailable && hasPinConfigured}
+        biometricBusy={biometricBusy}
+        biometricLabel={biometricStatus.label}
+        onRequestBiometric={() => void handleBiometricUnlock()}
         onSubmitPin={(pin) => void handlePinSubmit(pin)}
         onClose={() => setPinModalOpen(false)}
       />
@@ -2209,6 +2342,10 @@ function NoteyShell() {
         queuedCount={queuedCount}
         flushingQueue={flushingQueue}
         isPrivateRevealed={isPrivateRevealed}
+        biometricStatus={biometricStatus}
+        biometricEnabled={biometricEnabled}
+        biometricToggleBusy={biometricToggleBusy}
+        onToggleBiometric={(enabled) => void handleToggleBiometric(enabled)}
         onChangeTheme={(themePreference) => {
           void updateVaultPreferences(user.uid, { themePreference }, settings).then(setSettings);
         }}

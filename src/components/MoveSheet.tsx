@@ -44,10 +44,10 @@ export function MoveSheet({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md max-h-[82vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 pb-safe shadow-xl animate-sheet-up"
+        className="w-full sm:max-w-md max-h-[85dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 pb-safe shadow-xl animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-5 pb-3 border-b border-[#203151]/10 dark:border-white/10">
+        <div className="shrink-0 p-5 pb-3 border-b border-[#203151]/10 dark:border-white/10">
           <div className="w-10 h-1 rounded-full bg-[#203151]/15 dark:bg-white/20 mx-auto mb-3 sm:hidden" />
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -60,14 +60,14 @@ export function MoveSheet({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="min-w-[44px] min-h-[44px] -mt-1 -mr-2 flex items-center justify-center rounded-xl text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10"
+              className="min-w-[44px] min-h-[44px] -mt-1 -mr-2 flex items-center justify-center rounded-xl text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:bg-[#EFE9DC] dark:hover:bg-white/10 shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
           {standardPads.length > 0 && (
             <div>
               <div className="px-3 pb-1 text-xs font-medium text-[#203151]/60 dark:text-[#F4F0E8]/60">

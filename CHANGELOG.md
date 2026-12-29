@@ -1,5 +1,6 @@
 # Changelog
 
+- **0.5.0**: Added native Android fingerprint unlock for locked and hidden notepads with auto-prompt and PIN fallback, and fixed button, toolbar, popover, and modal clipping across narrow and short viewports.
 - **0.4.1**: Restored left sidebar navigation with icons and the notepads list on tablet and desktop viewports while keeping the unified top bar on mobile.
 - **0.4.0**: Moved primary navigation to a unified top bar across mobile and desktop, replaced the dot settings button with a consistent Settings gear icon, and unified toolbars, cards, segmented controls, and metadata styling across views.
 - **0.3.0**: Added expandable Markdown composer with formatting toolbar, full note editor modal with live Write/Preview, `highlight.js` code block highlighting with language badge, non-selectable line numbers, and one-tap Copy code button, plus bulk-link split protection for code snippets.
