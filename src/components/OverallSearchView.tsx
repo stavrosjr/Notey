@@ -1,4 +1,4 @@
-import { Search, X } from 'lucide-react';
+import { Pin, Search, Star, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { formatDateHeader, formatTimeOnly } from '../lib/constants';
 import type { Notepad, NoteItem } from '../types/notey';
@@ -92,9 +92,21 @@ export function OverallSearchView({
                   onClick={() => onSelectResult(note)}
                   className="w-full text-left rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-4 hover:bg-[#EFE9DC]/45 dark:hover:bg-[#2A2A2A] transition-colors"
                 >
-                  <div className="text-xs text-[#203151]/60 dark:text-[#F4F0E8]/60 tabular-nums">
-                    {pad?.name || 'Holding Area'} · {formatDateHeader(note.dateKey)} ·{' '}
-                    {formatTimeOnly(note.createdAt)}
+                  <div className="text-xs text-[#203151]/60 dark:text-[#F4F0E8]/60 tabular-nums flex flex-wrap items-center gap-1.5">
+                    <span>
+                      {pad?.name || 'Holding Area'} · {formatDateHeader(note.dateKey)} ·{' '}
+                      {formatTimeOnly(note.createdAt)}
+                    </span>
+                    {note.isPinned && (
+                      <span className="inline-flex items-center gap-0.5 text-[#203151] dark:text-[#FFCB15] font-medium">
+                        · <Pin className="w-3 h-3 fill-current" /> Pinned
+                      </span>
+                    )}
+                    {note.isImportant && (
+                      <span className="inline-flex items-center gap-0.5 text-[#B87D2B] dark:text-[#FFCB15] font-medium">
+                        · <Star className="w-3 h-3 fill-current" /> Important
+                      </span>
+                    )}
                   </div>
                   <p className="mt-1.5 text-[15px] line-clamp-3 break-words">
                     {note.text ||

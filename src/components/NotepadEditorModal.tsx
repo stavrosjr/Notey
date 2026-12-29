@@ -6,6 +6,7 @@ import type { Notepad, PrivacyMode } from '../types/notey';
 interface NotepadEditorModalProps {
   open: boolean;
   editingNotepad: Notepad | null;
+  defaultPadType?: 'standard' | 'draft';
   busy?: boolean;
   onSave: (data: {
     name: string;
@@ -21,6 +22,7 @@ type PadType = 'standard' | 'draft';
 export function NotepadEditorModal({
   open,
   editingNotepad,
+  defaultPadType = 'standard',
   busy = false,
   onSave,
   onClose,
@@ -39,10 +41,10 @@ export function NotepadEditorModal({
     } else {
       setName('');
       setColor(NOTEPAD_COLORS[0]);
-      setPadType('standard');
+      setPadType(defaultPadType);
     }
     setError(null);
-  }, [open, editingNotepad]);
+  }, [open, editingNotepad, defaultPadType]);
 
   if (!open) return null;
 

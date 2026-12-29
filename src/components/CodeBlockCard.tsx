@@ -1,7 +1,29 @@
 import { Check, Copy } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { highlightCodeLines } from '../lib/highlight';
+import type { HighlightToken } from '../lib/highlight';
 import { formatLanguageLabel } from '../lib/markdown';
+
+type HighlightModule = typeof import('../lib/highlight');
+let cachedHighlightModule: HighlightModule | null = null;
+let highlightModulePromise: Promise<HighlightModule> | null = null;
+
+function loadHighlightModule(): Promise<HighlightModule> {
+  if (cachedHighlightModule) return Promise.resolve(cachedHighlightModule);
+  if (!highlightModulePromise) {
+    highlightModulePromise = import('../lib/highlight').then((mod) => {
+      cachedHighlightModule = mod;
+      return mod;
+    });
+  }
+  return highlightModulePromise;
+}
+
+function toPlainHighlightLines(code: string): HighlightToken[][] {
+  return code
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => (line ? [{ text: line }] : []));
+}
 
 interface CodeBlockCardProps {
   code: string;
@@ -10,6 +32,9 @@ interface CodeBlockCardProps {
 
 export function CodeBlockCard({ code, language }: CodeBlockCardProps) {
   const [copied, setCopied] = useState(false);
+  const [highlightMod, setHighlightMod] = useState<HighlightModule | null>(
+    () => cachedHighlightModule
+  );
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -18,10 +43,26 @@ export function CodeBlockCard({ code, language }: CodeBlockCardProps) {
     };
   }, []);
 
-  const { resolvedLanguage, lines } = useMemo(
-    () => highlightCodeLines(code, language),
-    [code, language]
-  );
+  useEffect(() => {
+    if (highlightMod) return;
+    let cancelled = false;
+    void loadHighlightModule().then((mod) => {
+      if (!cancelled) setHighlightMod(mod);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [highlightMod]);
+
+  const { resolvedLanguage, lines } = useMemo(() => {
+    if (highlightMod) {
+      return highlightMod.highlightCodeLines(code, language);
+    }
+    return {
+      resolvedLanguage: (language || '').trim().toLowerCase(),
+      lines: toPlainHighlightLines(code),
+    };
+  }, [highlightMod, code, language]);
 
   const label = formatLanguageLabel(resolvedLanguage || language);
   const lineNumberWidth = String(Math.max(1, lines.length)).length;

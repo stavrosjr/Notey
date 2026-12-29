@@ -17,6 +17,8 @@ export const DEFAULT_LINK_VIEW_MODE_STORAGE_KEY = 'notey:defaultLinkViewMode';
 export const AUTO_SPLIT_LINKS_STORAGE_KEY = 'notey:autoSplitLinks';
 export const OPEN_HOLDING_ON_SHARE_STORAGE_KEY = 'notey:openHoldingOnShare';
 export const DRIVE_AUTO_CONNECT_STORAGE_PREFIX = 'notey:driveAutoConnect:';
+export const THEME_PREFERENCE_STORAGE_KEY = 'notey:themePreference';
+export const SESSION_HINT_STORAGE_KEY = 'notey:hasSession';
 
 export const PIN_DEFAULT_ITERATIONS = 150000;
 

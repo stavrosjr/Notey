@@ -1,8 +1,11 @@
-import { EyeOff, Inbox, Lock, X } from 'lucide-react';
+import { EyeOff, History, Inbox, Lock, Plus, X } from 'lucide-react';
 import type { Notepad } from '../types/notey';
+
+export type PadPickerMode = 'move' | 'move_to_standard' | 'copy_to_draft';
 
 interface MoveSheetProps {
   open: boolean;
+  mode?: PadPickerMode;
   noteLabel: string;
   currentNotepadId: string;
   notepads: Notepad[];
@@ -10,31 +13,74 @@ interface MoveSheetProps {
   hasPinConfigured: boolean;
   busy?: boolean;
   onMove: (targetNotepadId: string) => void;
+  onCreateDraftPad?: () => void;
   onRequestRevealPin: () => void;
   onClose: () => void;
 }
 
 export function MoveSheet({
   open,
+  mode = 'move',
   noteLabel,
   currentNotepadId,
   notepads,
   isPrivateRevealed,
   busy = false,
   onMove,
+  onCreateDraftPad,
   onClose,
 }: MoveSheetProps) {
   if (!open) return null;
 
-  const standardPads = notepads.filter(
-    (p) => p.id !== currentNotepadId && (p.isSystemHolding || p.privacyMode === 'standard')
-  );
-  const lockedPads = notepads.filter(
-    (p) => p.id !== currentNotepadId && p.privacyMode === 'locked'
-  );
-  const hiddenPads = notepads.filter(
-    (p) => p.id !== currentNotepadId && p.privacyMode === 'hidden'
-  );
+  const isStandardDestinationMode = mode === 'move_to_standard';
+  const isCopyToDraftMode = mode === 'copy_to_draft';
+
+  const standardPads = notepads.filter((p) => {
+    if (p.id === currentNotepadId) return false;
+    if (isCopyToDraftMode) {
+      return Boolean(p.keepRevisionHistory) && (p.privacyMode === 'standard' || p.isSystemHolding);
+    }
+    if (isStandardDestinationMode) {
+      return p.isSystemHolding || (p.privacyMode === 'standard' && !p.keepRevisionHistory);
+    }
+    return p.isSystemHolding || p.privacyMode === 'standard';
+  });
+
+  const lockedPads =
+    isStandardDestinationMode
+      ? []
+      : notepads.filter((p) => {
+          if (p.id === currentNotepadId) return false;
+          if (isCopyToDraftMode) {
+            return Boolean(p.keepRevisionHistory) && p.privacyMode === 'locked';
+          }
+          return p.privacyMode === 'locked';
+        });
+
+  const hiddenPads =
+    isStandardDestinationMode
+      ? []
+      : notepads.filter((p) => {
+          if (p.id === currentNotepadId) return false;
+          if (isCopyToDraftMode) {
+            return Boolean(p.keepRevisionHistory) && p.privacyMode === 'hidden';
+          }
+          return p.privacyMode === 'hidden';
+        });
+
+  const hasAnyDestination =
+    standardPads.length > 0 ||
+    lockedPads.length > 0 ||
+    (isPrivateRevealed && hiddenPads.length > 0);
+
+  const heading =
+    mode === 'move_to_standard'
+      ? 'Move to Standard pad'
+      : mode === 'copy_to_draft'
+        ? 'Copy to Draft pad'
+        : 'Move to notepad';
+
+  const standardLabel = isCopyToDraftMode ? 'Draft pads' : 'Standard';
 
   return (
     <div
@@ -51,7 +97,7 @@ export function MoveSheet({
           <div className="w-10 h-1 rounded-full bg-[#203151]/15 dark:bg-white/20 mx-auto mb-3 sm:hidden" />
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="text-lg font-semibold">Move to notepad</h2>
+              <h2 className="text-lg font-semibold">{heading}</h2>
               <p className="text-xs text-[#203151]/65 dark:text-[#F4F0E8]/65 truncate mt-0.5">
                 {noteLabel}
               </p>
@@ -68,10 +114,30 @@ export function MoveSheet({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
+          {!hasAnyDestination && (
+            <div className="px-4 py-8 text-center space-y-3">
+              <p className="text-sm text-[#203151]/70 dark:text-[#F4F0E8]/70">
+                {isCopyToDraftMode
+                  ? 'No Draft pads yet. Create a Draft pad to revise notes with send-time history.'
+                  : 'No destination notepads available.'}
+              </p>
+              {isCopyToDraftMode && onCreateDraftPad && (
+                <button
+                  type="button"
+                  onClick={onCreateDraftPad}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  New Draft pad
+                </button>
+              )}
+            </div>
+          )}
+
           {standardPads.length > 0 && (
             <div>
               <div className="px-3 pb-1 text-xs font-medium text-[#203151]/60 dark:text-[#F4F0E8]/60">
-                Standard
+                {standardLabel}
               </div>
               <div className="divide-y divide-[#203151]/8 dark:divide-white/8">
                 {standardPads.map((pad) => (
@@ -88,13 +154,22 @@ export function MoveSheet({
                     >
                       {pad.isSystemHolding ? (
                         <Inbox className="w-4 h-4" />
+                      ) : pad.keepRevisionHistory ? (
+                        <History className="w-4 h-4" />
                       ) : (
                         <span className="text-sm font-semibold">
                           {pad.name.slice(0, 1).toUpperCase()}
                         </span>
                       )}
                     </span>
-                    <span className="font-medium text-sm truncate">{pad.name}</span>
+                    <div className="min-w-0 flex-1">
+                      <span className="block font-medium text-sm truncate">{pad.name}</span>
+                      {pad.keepRevisionHistory && mode === 'move' && (
+                        <span className="block text-[11px] text-[#203151]/55 dark:text-[#F4F0E8]/55">
+                          Draft pad
+                        </span>
+                      )}
+                    </div>
                   </button>
                 ))}
               </div>

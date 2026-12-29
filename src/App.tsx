@@ -17,18 +17,38 @@ import {
   Search,
   Settings,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ConfirmModal } from './components/ConfirmModal';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { MediaViewerModal } from './components/MediaViewerModal';
-import { MoveSheet } from './components/MoveSheet';
-import { NotepadEditorModal } from './components/NotepadEditorModal';
 import { NotepadStream } from './components/NotepadStream';
-import { OverallSearchView } from './components/OverallSearchView';
-import { PinModal } from './components/PinModal';
-import { SettingsModal } from './components/SettingsModal';
-import { SignedOutScreen } from './components/SignedOutScreen';
-import { UnlockedGallery } from './components/UnlockedGallery';
+
+const ConfirmModal = lazy(() =>
+  import('./components/ConfirmModal').then((m) => ({ default: m.ConfirmModal }))
+);
+const MediaViewerModal = lazy(() =>
+  import('./components/MediaViewerModal').then((m) => ({ default: m.MediaViewerModal }))
+);
+const MoveSheet = lazy(() =>
+  import('./components/MoveSheet').then((m) => ({ default: m.MoveSheet }))
+);
+import type { PadPickerMode } from './components/MoveSheet';
+const NotepadEditorModal = lazy(() =>
+  import('./components/NotepadEditorModal').then((m) => ({ default: m.NotepadEditorModal }))
+);
+const OverallSearchView = lazy(() =>
+  import('./components/OverallSearchView').then((m) => ({ default: m.OverallSearchView }))
+);
+const PinModal = lazy(() =>
+  import('./components/PinModal').then((m) => ({ default: m.PinModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const SignedOutScreen = lazy(() =>
+  import('./components/SignedOutScreen').then((m) => ({ default: m.SignedOutScreen }))
+);
+const UnlockedGallery = lazy(() =>
+  import('./components/UnlockedGallery').then((m) => ({ default: m.UnlockedGallery }))
+);
 import { useBackNavigation } from './hooks/useBackNavigation';
 import { useLongPress } from './hooks/useLongPress';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -49,10 +69,18 @@ import {
   HOLDING_AREA_ID,
   inferAttachmentKind,
   MAX_ATTACHMENTS_PER_NOTE,
+  MAX_LINKS_PER_NOTE,
   MAX_REVISIONS_PER_NOTE,
   OPEN_HOLDING_ON_SHARE_STORAGE_KEY,
   PADS_VIEW_MODE_STORAGE_KEY,
+  SESSION_HINT_STORAGE_KEY,
+  THEME_PREFERENCE_STORAGE_KEY,
+  toLocalDateKey,
 } from './lib/constants';
+import {
+  buildNoteyBackupPayload,
+  triggerBackupFileDownload,
+} from './lib/backupExport';
 import {
   chunkFilesForNotes,
   combineSharedText,
@@ -94,9 +122,16 @@ import {
   listNotepads,
   listNotesForNotepad,
   moveNoteToNotepad,
+  moveNotesBatch,
+  readCachedVaultAndHolding,
   replaceNoteWithSplitLinks,
   updateNoteAttachments,
   updateNoteDeadLinks,
+  updateNotesDeadLinksBatch,
+  updateNoteImportant,
+  updateNotesImportantBatch,
+  updateNotePinned,
+  updateNotesPinnedBatch,
   updateNotepad,
   updateNotepadPinned,
   updateNotepadPrivacyMode,
@@ -110,6 +145,7 @@ import {
   analyzeNotepadLinks,
   canonicalizeUrlKey,
   extractAllLinks,
+  isLinkFlaggedDead,
   stripLinksFromText,
 } from './lib/links';
 import { hasCodeBlock } from './lib/markdown';
@@ -137,7 +173,7 @@ import type {
 } from './types/notey';
 
 type PendingDeleteTarget =
-  | { type: 'note'; note: NoteItem }
+  | { type: 'notes'; notes: NoteItem[] }
   | { type: 'attachment'; note: NoteItem; attachment: NoteAttachment }
   | { type: 'notepad'; notepad: Notepad }
   | null;
@@ -156,6 +192,13 @@ function NoteyShell() {
   const isOnline = useOnlineStatus();
 
   const [authReady, setAuthReady] = useState(false);
+  const [hasSessionHint] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SESSION_HINT_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [user, setUser] = useState<User | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -163,6 +206,9 @@ function NoteyShell() {
   const [settings, setSettings] = useState<VaultSettings | null>(null);
   const [notepads, setNotepads] = useState<Notepad[]>([]);
   const [bootstrapping, setBootstrapping] = useState(false);
+  const skipNextNotesFetchKeyRef = useRef<string | null>(null);
+  const activeTabRef = useRef<ActiveTab>('holding');
+  const activeNotepadIdRef = useRef<string>(HOLDING_AREA_ID);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('holding');
   const [activeNotepadId, setActiveNotepadId] = useState<string>(HOLDING_AREA_ID);
@@ -216,8 +262,16 @@ function NoteyShell() {
   const [overallSearchQuery, setOverallSearchQuery] = useState('');
 
   const [driveState, setDriveState] = useState<DriveConnectionState>('disconnected');
+  const [driveReconnectSettled, setDriveReconnectSettled] = useState(false);
   const driveConnected = driveState === 'connected';
-  const showDriveReconnectBanner = !driveConnected && driveState !== 'reconnecting';
+  const willAutoReconnectDrive =
+    Boolean(user && settings && isOnline) &&
+    !driveConnected &&
+    Boolean(user && settings && shouldAutoReconnectDrive(user.uid, Boolean(settings.driveFolderId)));
+  const showDriveReconnectBanner =
+    !driveConnected &&
+    driveState !== 'reconnecting' &&
+    (!willAutoReconnectDrive || driveReconnectSettled);
   const [driveBusy, setDriveBusy] = useState(false);
   const autoReconnectAttemptedUidRef = useRef<string | null>(null);
   const [queuedCount, setQueuedCount] = useState(0);
@@ -259,13 +313,16 @@ function NoteyShell() {
   const biometricBusyRef = useRef(false);
 
   const [notepadEditorOpen, setNotepadEditorOpen] = useState(false);
+  const [notepadEditorDefaultType, setNotepadEditorDefaultType] = useState<'standard' | 'draft'>('standard');
   const [editingNotepad, setEditingNotepad] = useState<Notepad | null>(null);
   const [savingNotepad, setSavingNotepad] = useState(false);
 
-  const [moveTargetNote, setMoveTargetNote] = useState<NoteItem | null>(null);
+  const [moveTargetNotes, setMoveTargetNotes] = useState<NoteItem[]>([]);
+  const [padPickerMode, setPadPickerMode] = useState<PadPickerMode>('move');
   const [movingNote, setMovingNote] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportBusyFormat, setExportBusyFormat] = useState<'json' | 'markdown' | null>(null);
   const [viewerTarget, setViewerTarget] = useState<{
     note: NoteItem;
     attachment: NoteAttachment;
@@ -274,16 +331,37 @@ function NoteyShell() {
   const [confirmDelete, setConfirmDelete] = useState<PendingDeleteTarget>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const pendingDeleteRef = useRef<{
+    uid: string;
+    notes: NoteItem[];
+    token: string;
+    timerId: number;
+  } | null>(null);
 
-  const showToast = useCallback((message: string) => {
-    setToast(message);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
-  }, []);
+  const showToast = useCallback(
+    (
+      message: string,
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+    ) => {
+      setToast({
+        message,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+      });
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      const duration = options?.durationMs ?? (options?.actionLabel ? 6000 : 3200);
+      toastTimerRef.current = window.setTimeout(() => setToast(null), duration);
+    },
+    []
+  );
 
   const hasPinConfigured = Boolean(settings?.pinHash && settings?.pinSalt);
 
@@ -416,9 +494,21 @@ function NoteyShell() {
     onLongPress: openRevealPinPrompt,
   });
 
-  // Theme sync (light / dark / system)
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+    activeNotepadIdRef.current = activeNotepadId;
+  }, [activeTab, activeNotepadId]);
+
+  // Theme sync (light / dark / system) + persist for pre-paint script
   useEffect(() => {
     const pref: ThemePreference = settings?.themePreference || 'system';
+    if (settings?.themePreference) {
+      try {
+        window.localStorage.setItem(THEME_PREFERENCE_STORAGE_KEY, pref);
+      } catch {
+        // Ignore storage errors
+      }
+    }
     const root = document.documentElement;
     const apply = () => {
       const dark =
@@ -439,8 +529,15 @@ function NoteyShell() {
     const unsubAuth = subscribeAuthState((u) => {
       setUser(u);
       setAuthReady(true);
+      try {
+        window.localStorage.setItem(SESSION_HINT_STORAGE_KEY, u ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
       if (!u) {
         autoReconnectAttemptedUidRef.current = null;
+        skipNextNotesFetchKeyRef.current = null;
+        setDriveReconnectSettled(false);
         setSettings(null);
         setNotepads([]);
         setNotes([]);
@@ -472,24 +569,28 @@ function NoteyShell() {
     };
   }, [resetIdleLockTimer]);
 
-  // Check native Android biometric availability and listen for enrollment changes
+  // Check native Android biometric availability after first paint so startup stays snappy
   useEffect(() => {
     let active = true;
     let unsubscribe: (() => void) | null = null;
-    void checkBiometricAvailability().then((status) => {
-      if (active) setBiometricStatus(status);
-    });
-    void subscribeBiometricChanges((status) => {
-      if (active) setBiometricStatus(status);
-    }).then((fn) => {
-      if (active) {
-        unsubscribe = fn;
-      } else {
-        fn();
-      }
-    });
+    const timer = window.setTimeout(() => {
+      if (!active) return;
+      void checkBiometricAvailability().then((status) => {
+        if (active) setBiometricStatus(status);
+      });
+      void subscribeBiometricChanges((status) => {
+        if (active) setBiometricStatus(status);
+      }).then((fn) => {
+        if (active) {
+          unsubscribe = fn;
+        } else {
+          fn();
+        }
+      });
+    }, 120);
     return () => {
       active = false;
+      window.clearTimeout(timer);
       unsubscribe?.();
     };
   }, []);
@@ -509,17 +610,46 @@ function NoteyShell() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [settings?.lockOnHide, isPrivateRevealed, unlockedNotepadIds.size, lockNow]);
 
-  // Silently restore or renew Google Drive on app launch (once per user) & foreground resume.
-  // Never interferes with biometric unlock prompts.
+  // Defer silent Google Drive reconnect until the UI and notes are interactive.
   useEffect(() => {
-    if (!user || !settings || !isOnline) return;
+    if (!user || !settings || bootstrapping || !isOnline) return;
     if (autoReconnectAttemptedUidRef.current === user.uid) return;
-    autoReconnectAttemptedUidRef.current = user.uid;
 
-    if (!driveConnected && shouldAutoReconnectDrive(user.uid, Boolean(settings.driveFolderId))) {
-      void refreshGoogleDriveAccessSilently({ keepConnectedOnFailure: false });
+    const shouldReconnect =
+      !driveConnected && shouldAutoReconnectDrive(user.uid, Boolean(settings.driveFolderId));
+    if (!shouldReconnect) {
+      autoReconnectAttemptedUidRef.current = user.uid;
+      setDriveReconnectSettled(true);
+      return;
     }
-  }, [user, settings, isOnline, driveConnected]);
+
+    let cancelled = false;
+    const runReconnect = () => {
+      if (cancelled) return;
+      autoReconnectAttemptedUidRef.current = user.uid;
+      void refreshGoogleDriveAccessSilently({ keepConnectedOnFailure: false }).finally(() => {
+        if (!cancelled) setDriveReconnectSettled(true);
+      });
+    };
+
+    const idleWin = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof idleWin.requestIdleCallback === 'function') {
+      const idleId = idleWin.requestIdleCallback(runReconnect, { timeout: 600 });
+      return () => {
+        cancelled = true;
+        idleWin.cancelIdleCallback?.(idleId);
+      };
+    }
+
+    const timer = window.setTimeout(runReconnect, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [user, settings, bootstrapping, isOnline, driveConnected]);
 
   useEffect(() => {
     if (!user || !settings) return;
@@ -574,8 +704,8 @@ function NoteyShell() {
         setPinModalOpen(false);
         return true;
       }
-      if (moveTargetNote) {
-        setMoveTargetNote(null);
+      if (moveTargetNotes.length > 0) {
+        setMoveTargetNotes([]);
         return true;
       }
       if (notepadEditorOpen) {
@@ -626,35 +756,156 @@ function NoteyShell() {
     }
   }, []);
 
-  // Bootstrap user vault on sign-in
+  // Cache-first vault + Holding Area hydration, followed by parallel background sync
   useEffect(() => {
     if (!user) return;
+    const uid = user.uid;
     let cancelled = false;
-    setBootstrapping(true);
-    ensureVaultBootstrap(user.uid)
-      .then(async ({ settings: s, notepads: pads }) => {
+
+    const maybeAutoSplitNotes = async (
+      padId: string,
+      loadedNotes: NoteItem[]
+    ): Promise<NoteItem[]> => {
+      if (!autoSplitLinks || migratedPadsRef.current.has(padId)) return loadedNotes;
+      migratedPadsRef.current.add(padId);
+      const bulkNotes = loadedNotes.filter(
+        (n) =>
+          n.attachments.length === 0 &&
+          !hasCodeBlock(n.text) &&
+          extractAllLinks(n.text).length >= 2
+      );
+      if (bulkNotes.length === 0) return loadedNotes;
+
+      setMigratingLinks(true);
+      try {
+        let totalLinksSplit = 0;
+        const replacementsByOldId = new Map<string, NoteItem[]>();
+
+        for (const oldNote of bulkNotes) {
+          const linksFound = extractAllLinks(oldNote.text);
+          const remainder = stripLinksFromText(oldNote.text);
+          const oldDeadKeys = new Set(
+            (oldNote.deadLinks || []).map((d) => canonicalizeUrlKey(d))
+          );
+          const batchInputs: BatchNoteInput[] = [];
+          if (remainder.length > 0) {
+            batchInputs.push({
+              notepadId: oldNote.notepadId,
+              text: remainder,
+              links: [],
+              attachments: [],
+              dateKey: oldNote.dateKey,
+              source: oldNote.source,
+            });
+          }
+          for (const url of linksFound) {
+            const isDead = oldDeadKeys.has(canonicalizeUrlKey(url));
+            batchInputs.push({
+              notepadId: oldNote.notepadId,
+              text: url,
+              links: [url],
+              deadLinks: isDead ? [url] : [],
+              attachments: [],
+              dateKey: oldNote.dateKey,
+              source: oldNote.source,
+            });
+          }
+          const createdItems = await replaceNoteWithSplitLinks(
+            uid,
+            oldNote.id,
+            batchInputs,
+            oldNote.createdAt
+          );
+          replacementsByOldId.set(oldNote.id, createdItems);
+          totalLinksSplit += linksFound.length;
+        }
+
+        const nextNotes: NoteItem[] = [];
+        for (const n of loadedNotes) {
+          const rep = replacementsByOldId.get(n.id);
+          if (rep) {
+            nextNotes.push(...rep);
+          } else {
+            nextNotes.push(n);
+          }
+        }
+        if (totalLinksSplit > 0) {
+          showToast(`Split ${totalLinksSplit} links into individual messages`);
+        }
+        return nextNotes;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not split older links.');
+        return loadedNotes;
+      } finally {
+        setMigratingLinks(false);
+      }
+    };
+
+    const syncFromServer = async (hydratedFromCache: boolean) => {
+      try {
+        const [{ settings: s, notepads: pads }, holdingRes] = await Promise.all([
+          ensureVaultBootstrap(uid),
+          listNotesForNotepad(uid, HOLDING_AREA_ID, null),
+        ]);
         if (cancelled) return;
+
         setSettings(s);
         setNotepads(pads);
         setActiveNotepadId((curr) =>
           pads.some((p) => p.id === curr) ? curr : HOLDING_AREA_ID
         );
-        await refreshQueuedCount(user.uid);
-      })
-      .catch((err) => {
-        if (!cancelled) {
+
+        const stillViewingHolding = activeNotepadIdRef.current === HOLDING_AREA_ID;
+        if (stillViewingHolding) {
+          skipNextNotesFetchKeyRef.current = `${uid}:${HOLDING_AREA_ID}`;
+          const finalNotes = await maybeAutoSplitNotes(HOLDING_AREA_ID, holdingRes.notes);
+          if (cancelled) return;
+          if (activeNotepadIdRef.current === HOLDING_AREA_ID) {
+            setNotes(finalNotes);
+            setNotesCursor(holdingRes.lastDoc);
+            setNotesHasMore(holdingRes.hasMore);
+            setNotesLoading(false);
+          }
+        }
+
+        // Count queued offline items silently in the background.
+        void refreshQueuedCount(uid);
+      } catch (err) {
+        if (!cancelled && !hydratedFromCache) {
           showToast(err instanceof Error ? err.message : 'Could not load Notey.');
         }
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setBootstrapping(false);
-      });
+      }
+    };
+
+    setBootstrapping(true);
+    void readCachedVaultAndHolding(uid).then((cached) => {
+      if (cancelled) return;
+      if (cached) {
+        skipNextNotesFetchKeyRef.current = `${uid}:${HOLDING_AREA_ID}`;
+        setSettings(cached.settings);
+        setNotepads(cached.notepads);
+        setActiveNotepadId((curr) =>
+          cached.notepads.some((p) => p.id === curr) ? curr : HOLDING_AREA_ID
+        );
+        setNotes(cached.holdingNotes);
+        setNotesCursor(cached.holdingLastDoc);
+        setNotesHasMore(cached.holdingHasMore);
+        setNotesLoading(false);
+        setBootstrapping(false);
+        void syncFromServer(true);
+      } else {
+        void syncFromServer(false);
+      }
+    });
+
     return () => {
       cancelled = true;
     };
   }, [user, refreshQueuedCount, showToast]);
 
-  // Load notes for active notepad when open and unlocked
+  // Load notes for active notepad when switching notepads or unlocking
   const loadActiveNotes = useCallback(
     async (uid: string, pad: Notepad | null) => {
       if (!pad || !isNotepadUnlocked(pad)) {
@@ -757,6 +1008,11 @@ function NoteyShell() {
 
   useEffect(() => {
     if (!user || !activeNotepad) return;
+    const fetchKey = `${user.uid}:${activeNotepad.id}`;
+    if (skipNextNotesFetchKeyRef.current === fetchKey) {
+      skipNextNotesFetchKeyRef.current = null;
+      return;
+    }
     void loadActiveNotes(user.uid, activeNotepad);
   }, [user, activeNotepad?.id, isPrivateRevealed, unlockedNotepadIds.size]);
 
@@ -1171,7 +1427,7 @@ function NoteyShell() {
       setMobileShowStream(true);
       setInPadSearchOpen(false);
       setInPadSearchQuery('');
-      setMoveTargetNote(null);
+      setMoveTargetNotes([]);
       setSettingsOpen(false);
     };
 
@@ -1314,7 +1570,7 @@ function NoteyShell() {
       });
     } else {
       setIsPrivateRevealed(true);
-      if (!moveTargetNote) {
+      if (moveTargetNotes.length === 0) {
         if (activeTab !== 'notepads' || mobileShowStream) {
           const history = navHistoryRef.current;
           const last = history[history.length - 1];
@@ -1336,7 +1592,7 @@ function NoteyShell() {
     resetIdleLockTimer();
   }, [
     pendingPinIntent,
-    moveTargetNote,
+    moveTargetNotes.length,
     activeTab,
     activeNotepadId,
     mobileShowStream,
@@ -1537,7 +1793,7 @@ function NoteyShell() {
     try {
       await updateNotepadPrivacyMode(user.uid, padId, mode);
       if (mode === 'hidden') {
-        showToast('Set to Hidden — hold top-left title to reveal after locking');
+        showToast('Set to Hidden — hold Holding tab to reveal after locking');
       } else if (mode === 'locked') {
         showToast('Set to Locked');
       } else {
@@ -1600,66 +1856,564 @@ function NoteyShell() {
     }
   };
 
+  const isDriveFileReferencedElsewhere = useCallback(
+    (driveFileId: string, excludingNoteIds: string | Set<string>): boolean => {
+      const excluded =
+        typeof excludingNoteIds === 'string' ? new Set([excludingNoteIds]) : excludingNoteIds;
+      const checkList = (list: NoteItem[]) =>
+        list.some(
+          (n) =>
+            !excluded.has(n.id) &&
+            n.attachments.some((att) => att.driveFileId === driveFileId)
+        );
+      return (
+        checkList(notes) ||
+        checkList(unlockedNotesCache) ||
+        checkList(galleryPrivateNotes)
+      );
+    },
+    [notes, unlockedNotesCache, galleryPrivateNotes]
+  );
+
+  const commitNotesDelete = useCallback(
+    async (uid: string, targets: NoteItem[]) => {
+      if (targets.length === 0) return;
+      const targetIdSet = new Set(targets.map((n) => n.id));
+      try {
+        for (const target of targets) {
+          for (const att of target.attachments) {
+            if (
+              att.driveFileId &&
+              driveConnected &&
+              !isDriveFileReferencedElsewhere(att.driveFileId, targetIdSet)
+            ) {
+              await deleteDriveFile(att.driveFileId);
+            }
+          }
+          await removeQueuedMediaForNote(target.id);
+        }
+        if (targets.length === 1) {
+          await deleteNoteDoc(uid, targets[0].id);
+        } else {
+          await deleteNotesBatch(
+            uid,
+            targets.map((n) => n.id)
+          );
+        }
+        await refreshQueuedCount(uid);
+      } catch (err) {
+        if (err instanceof DriveUnauthorizedError) {
+          showToast(err.message);
+        } else {
+          showToast(err instanceof Error ? err.message : 'Delete failed.');
+        }
+      }
+    },
+    [driveConnected, isDriveFileReferencedElsewhere, refreshQueuedCount, showToast]
+  );
+
+  const flushPendingNoteDelete = useCallback(() => {
+    const pending = pendingDeleteRef.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timerId);
+    pendingDeleteRef.current = null;
+    void commitNotesDelete(pending.uid, pending.notes);
+  }, [commitNotesDelete]);
+
+  const restoreNotesToLocalState = useCallback(
+    (restoredList: NoteItem[]) => {
+      if (restoredList.length === 0) return;
+      const matchingActive = restoredList.filter(
+        (n) => activeNotepadIdRef.current === n.notepadId
+      );
+      if (matchingActive.length > 0) {
+        setNotes((prev) => {
+          const existing = new Set(prev.map((n) => n.id));
+          const toAdd = matchingActive.filter((n) => !existing.has(n.id));
+          if (toAdd.length === 0) return prev;
+          return [...prev, ...toAdd].sort((a, b) => a.createdAt - b.createdAt);
+        });
+      }
+      const standardRestored: NoteItem[] = [];
+      const privateRestored: NoteItem[] = [];
+      for (const note of restoredList) {
+        const pad = notepadsById[note.notepadId];
+        const isStandardOrHolding =
+          !pad || pad.isSystemHolding || pad.privacyMode === 'standard';
+        if (isStandardOrHolding) {
+          standardRestored.push(note);
+        } else if (isPrivateRevealed) {
+          privateRestored.push(note);
+        }
+      }
+      if (standardRestored.length > 0) {
+        setUnlockedNotesCache((prev) => {
+          const existing = new Set(prev.map((n) => n.id));
+          const toAdd = standardRestored.filter((n) => !existing.has(n.id));
+          if (toAdd.length === 0) return prev;
+          return [...toAdd, ...prev].sort((a, b) => b.createdAt - a.createdAt);
+        });
+      }
+      if (privateRestored.length > 0) {
+        setGalleryPrivateNotes((prev) => {
+          const existing = new Set(prev.map((n) => n.id));
+          const toAdd = privateRestored.filter((n) => !existing.has(n.id));
+          if (toAdd.length === 0) return prev;
+          return [...toAdd, ...prev].sort((a, b) => b.createdAt - a.createdAt);
+        });
+      }
+    },
+    [notepadsById, isPrivateRevealed]
+  );
+
+  const handleTogglePinNote = useCallback(
+    async (note: NoteItem) => {
+      if (!user) return;
+      const prevPinned = Boolean(note.isPinned);
+      const nextPinned = !prevPinned;
+      const applyLocal = (val: boolean) => {
+        setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, isPinned: val } : n)));
+        setUnlockedNotesCache((prev) =>
+          prev.map((n) => (n.id === note.id ? { ...n, isPinned: val } : n))
+        );
+        setGalleryPrivateNotes((prev) =>
+          prev.map((n) => (n.id === note.id ? { ...n, isPinned: val } : n))
+        );
+      };
+      applyLocal(nextPinned);
+      try {
+        await updateNotePinned(user.uid, note.id, nextPinned);
+        showToast(nextPinned ? 'Pinned to top' : 'Unpinned');
+      } catch (err) {
+        applyLocal(prevPinned);
+        showToast(err instanceof Error ? err.message : 'Could not update pin.');
+      }
+    },
+    [user, showToast]
+  );
+
+  const handleTogglePinNotes = useCallback(
+    async (groupNotes: NoteItem[]) => {
+      if (!user || groupNotes.length === 0) return;
+      if (groupNotes.length === 1) {
+        await handleTogglePinNote(groupNotes[0]);
+        return;
+      }
+      const nextPinned = !groupNotes.every((n) => Boolean(n.isPinned));
+      const prevMap = new Map(groupNotes.map((n) => [n.id, Boolean(n.isPinned)]));
+      const applyLocal = (override?: boolean) => {
+        const updateList = (list: NoteItem[]) =>
+          list.map((n) => {
+            if (!prevMap.has(n.id)) return n;
+            return { ...n, isPinned: override !== undefined ? override : prevMap.get(n.id)! };
+          });
+        setNotes(updateList);
+        setUnlockedNotesCache(updateList);
+        setGalleryPrivateNotes(updateList);
+      };
+      applyLocal(nextPinned);
+      try {
+        await updateNotesPinnedBatch(
+          user.uid,
+          groupNotes.map((n) => n.id),
+          nextPinned
+        );
+        showToast(nextPinned ? `Pinned ${groupNotes.length} links to top` : `Unpinned ${groupNotes.length} links`);
+      } catch (err) {
+        applyLocal();
+        showToast(err instanceof Error ? err.message : 'Could not update pins.');
+      }
+    },
+    [user, handleTogglePinNote, showToast]
+  );
+
+  const handleToggleImportantNote = useCallback(
+    async (note: NoteItem) => {
+      if (!user) return;
+      const prevImportant = Boolean(note.isImportant);
+      const nextImportant = !prevImportant;
+      const applyLocal = (val: boolean) => {
+        setNotes((prev) =>
+          prev.map((n) => (n.id === note.id ? { ...n, isImportant: val } : n))
+        );
+        setUnlockedNotesCache((prev) =>
+          prev.map((n) => (n.id === note.id ? { ...n, isImportant: val } : n))
+        );
+        setGalleryPrivateNotes((prev) =>
+          prev.map((n) => (n.id === note.id ? { ...n, isImportant: val } : n))
+        );
+      };
+      applyLocal(nextImportant);
+      try {
+        await updateNoteImportant(user.uid, note.id, nextImportant);
+        showToast(nextImportant ? 'Marked as Important' : 'Removed Important flag');
+      } catch (err) {
+        applyLocal(prevImportant);
+        showToast(err instanceof Error ? err.message : 'Could not update Important flag.');
+      }
+    },
+    [user, showToast]
+  );
+
+  const handleToggleImportantNotes = useCallback(
+    async (groupNotes: NoteItem[]) => {
+      if (!user || groupNotes.length === 0) return;
+      if (groupNotes.length === 1) {
+        await handleToggleImportantNote(groupNotes[0]);
+        return;
+      }
+      const nextImportant = !groupNotes.every((n) => Boolean(n.isImportant));
+      const prevMap = new Map(groupNotes.map((n) => [n.id, Boolean(n.isImportant)]));
+      const applyLocal = (override?: boolean) => {
+        const updateList = (list: NoteItem[]) =>
+          list.map((n) => {
+            if (!prevMap.has(n.id)) return n;
+            return {
+              ...n,
+              isImportant: override !== undefined ? override : prevMap.get(n.id)!,
+            };
+          });
+        setNotes(updateList);
+        setUnlockedNotesCache(updateList);
+        setGalleryPrivateNotes(updateList);
+      };
+      applyLocal(nextImportant);
+      try {
+        await updateNotesImportantBatch(
+          user.uid,
+          groupNotes.map((n) => n.id),
+          nextImportant
+        );
+        showToast(
+          nextImportant
+            ? `Marked ${groupNotes.length} links as Important`
+            : `Removed Important flag from ${groupNotes.length} links`
+        );
+      } catch (err) {
+        applyLocal();
+        showToast(err instanceof Error ? err.message : 'Could not update Important flag.');
+      }
+    },
+    [user, handleToggleImportantNote, showToast]
+  );
+
+  const handleToggleDeadLinksGroup = useCallback(
+    async (entries: { note: NoteItem; url: string }[]) => {
+      if (!user || entries.length === 0) return;
+      if (entries.length === 1) {
+        await handleToggleDeadLink(entries[0].note, entries[0].url);
+        return;
+      }
+      const allDead = entries.every(({ note, url }) => isLinkFlaggedDead(note, url));
+      const prevMap = new Map<string, string[]>();
+      const nextMap = new Map<string, string[]>();
+      const updates: { noteId: string; deadLinks: string[] }[] = [];
+
+      for (const { note, url } of entries) {
+        const prevDead = note.deadLinks || [];
+        prevMap.set(note.id, prevDead);
+        const targetKey = canonicalizeUrlKey(url);
+        const nextDead = allDead
+          ? prevDead.filter((d) => d !== url && canonicalizeUrlKey(d) !== targetKey)
+          : prevDead.some((d) => d === url || canonicalizeUrlKey(d) === targetKey)
+            ? prevDead
+            : [...prevDead, url];
+        nextMap.set(note.id, nextDead);
+        updates.push({ noteId: note.id, deadLinks: nextDead });
+      }
+
+      const applyLocal = (map: Map<string, string[]>) => {
+        const updateList = (list: NoteItem[]) =>
+          list.map((n) => (map.has(n.id) ? { ...n, deadLinks: map.get(n.id)! } : n));
+        setNotes(updateList);
+        setUnlockedNotesCache(updateList);
+        setGalleryPrivateNotes(updateList);
+      };
+      applyLocal(nextMap);
+      try {
+        await updateNotesDeadLinksBatch(user.uid, updates);
+        showToast(
+          allDead
+            ? `Restored ${entries.length} links`
+            : `Flagged ${entries.length} links as dead`
+        );
+      } catch (err) {
+        applyLocal(prevMap);
+        showToast(err instanceof Error ? err.message : 'Could not update link flags.');
+      }
+    },
+    [user, handleToggleDeadLink, showToast]
+  );
+
+  const handleUndoMoveNotes = useCallback(
+    async (movedNotes: NoteItem[], previousNotepadId: string, targetNotepadId: string) => {
+      if (!user || movedNotes.length === 0) return;
+      const movedIds = movedNotes.map((n) => n.id);
+      const movedIdSet = new Set(movedIds);
+      try {
+        if (movedIds.length === 1) {
+          await moveNoteToNotepad(user.uid, movedIds[0], previousNotepadId);
+        } else {
+          await moveNotesBatch(user.uid, movedIds, previousNotepadId);
+        }
+        const restoredList = movedNotes.map((n) => ({ ...n, notepadId: previousNotepadId }));
+        if (activeNotepadIdRef.current === targetNotepadId) {
+          setNotes((prev) => prev.filter((n) => !movedIdSet.has(n.id)));
+        } else if (activeNotepadIdRef.current === previousNotepadId) {
+          setNotes((prev) => {
+            const existing = new Set(prev.map((n) => n.id));
+            const toAdd = restoredList.filter((n) => !existing.has(n.id));
+            if (toAdd.length === 0) return prev;
+            return [...prev, ...toAdd].sort((a, b) => a.createdAt - b.createdAt);
+          });
+        }
+        const prevPad = notepadsById[previousNotepadId];
+        const isPrevStandard =
+          !prevPad || prevPad.isSystemHolding || prevPad.privacyMode === 'standard';
+        setUnlockedNotesCache((prev) => {
+          const without = prev.filter((n) => !movedIdSet.has(n.id));
+          return isPrevStandard
+            ? [...restoredList, ...without].sort((a, b) => b.createdAt - a.createdAt)
+            : without;
+        });
+        setGalleryPrivateNotes((prev) => {
+          const without = prev.filter((n) => !movedIdSet.has(n.id));
+          return !isPrevStandard && isPrivateRevealed
+            ? [...restoredList, ...without].sort((a, b) => b.createdAt - a.createdAt)
+            : without;
+        });
+        showToast('Move undone');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not undo move.');
+      }
+    },
+    [user, notepadsById, isPrivateRevealed, showToast]
+  );
+
   const handleMoveNote = async (targetNotepadId: string) => {
-    if (!user || !moveTargetNote) return;
+    if (!user || moveTargetNotes.length === 0) return;
     setMovingNote(true);
+    const sourceNotes = moveTargetNotes;
+    const targetPad = notepadsById[targetNotepadId];
+    const displayLabel = targetPad?.name || 'notepad';
+    const isTargetStandard =
+      !targetPad || targetPad.isSystemHolding || targetPad.privacyMode === 'standard';
+
     try {
-      await moveNoteToNotepad(user.uid, moveTargetNote.id, targetNotepadId);
-      setNotes((prev) => prev.filter((n) => n.id !== moveTargetNote.id));
-      const targetPad = notepadsById[targetNotepadId];
-      const isTargetStandard =
-        !targetPad || targetPad.isSystemHolding || targetPad.privacyMode === 'standard';
+      if (padPickerMode === 'copy_to_draft') {
+        if (sourceNotes.length === 1) {
+          const sourceNote = sourceNotes[0];
+          const syncedAttachments = sourceNote.attachments.filter((a) => a.syncStatus === 'synced');
+          const skippedCount = sourceNote.attachments.length - syncedAttachments.length;
+          const created = await createNote(user.uid, {
+            notepadId: targetNotepadId,
+            text: sourceNote.text,
+            links: sourceNote.links,
+            deadLinks: sourceNote.deadLinks,
+            attachments: syncedAttachments,
+            isPinned: false,
+            isImportant: Boolean(sourceNote.isImportant),
+            dateKey: toLocalDateKey(Date.now()),
+            source: 'composer',
+          });
+          if (activeNotepadId === targetNotepadId) {
+            setNotes((prev) => [...prev, created]);
+          }
+          if (isTargetStandard) {
+            setUnlockedNotesCache((prev) => [created, ...prev]);
+          } else if (isPrivateRevealed) {
+            setGalleryPrivateNotes((prev) => [created, ...prev]);
+          }
+          setMoveTargetNotes([]);
+          showToast(
+            skippedCount > 0
+              ? `Copied to ${displayLabel} (${skippedCount} unsynced file${skippedCount === 1 ? '' : 's'} skipped)`
+              : `Copied to ${displayLabel}`
+          );
+          return;
+        }
+
+        const combinedText = sourceNotes
+          .map((n) => n.text.trim())
+          .filter(Boolean)
+          .join('\n');
+        const combinedLinks = extractLinks(combinedText);
+        const deadKeySet = new Set<string>();
+        for (const n of sourceNotes) {
+          for (const d of n.deadLinks || []) {
+            deadKeySet.add(canonicalizeUrlKey(d));
+          }
+        }
+        const combinedDeadLinks = combinedLinks
+          .filter((l) => deadKeySet.has(canonicalizeUrlKey(l)))
+          .slice(0, MAX_LINKS_PER_NOTE);
+        const created = await createNote(user.uid, {
+          notepadId: targetNotepadId,
+          text: combinedText,
+          links: combinedLinks,
+          deadLinks: combinedDeadLinks,
+          attachments: [],
+          isPinned: false,
+          isImportant: sourceNotes.some((n) => Boolean(n.isImportant)),
+          dateKey: toLocalDateKey(Date.now()),
+          source: 'composer',
+        });
+        if (activeNotepadId === targetNotepadId) {
+          setNotes((prev) => [...prev, created]);
+        }
+        if (isTargetStandard) {
+          setUnlockedNotesCache((prev) => [created, ...prev]);
+        } else if (isPrivateRevealed) {
+          setGalleryPrivateNotes((prev) => [created, ...prev]);
+        }
+        setMoveTargetNotes([]);
+        showToast(`Copied ${sourceNotes.length} links to ${displayLabel}`);
+        return;
+      }
+
+      const previousNotepadId = sourceNotes[0].notepadId;
+      const movedIds = sourceNotes.map((n) => n.id);
+      const movedIdSet = new Set(movedIds);
+      if (movedIds.length === 1) {
+        await moveNoteToNotepad(user.uid, movedIds[0], targetNotepadId);
+      } else {
+        await moveNotesBatch(user.uid, movedIds, targetNotepadId);
+      }
+      const movedUpdated = sourceNotes.map((n) => ({ ...n, notepadId: targetNotepadId }));
+      setNotes((prev) => prev.filter((n) => !movedIdSet.has(n.id)));
       setUnlockedNotesCache((prev) =>
         isTargetStandard
           ? prev.map((n) =>
-              n.id === moveTargetNote.id ? { ...n, notepadId: targetNotepadId } : n
+              movedIdSet.has(n.id) ? { ...n, notepadId: targetNotepadId } : n
             )
-          : prev.filter((n) => n.id !== moveTargetNote.id)
+          : prev.filter((n) => !movedIdSet.has(n.id))
       );
-      setGalleryPrivateNotes((prev) =>
-        isTargetStandard
-          ? prev.filter((n) => n.id !== moveTargetNote.id)
-          : prev.some((n) => n.id === moveTargetNote.id)
-            ? prev.map((n) =>
-                n.id === moveTargetNote.id ? { ...n, notepadId: targetNotepadId } : n
-              )
-            : [{ ...moveTargetNote, notepadId: targetNotepadId }, ...prev]
-      );
-      if (viewerTarget?.note.id === moveTargetNote.id) {
+      setGalleryPrivateNotes((prev) => {
+        if (isTargetStandard) {
+          return prev.filter((n) => !movedIdSet.has(n.id));
+        }
+        const existing = new Set(prev.map((n) => n.id));
+        const updated = prev.map((n) =>
+          movedIdSet.has(n.id) ? { ...n, notepadId: targetNotepadId } : n
+        );
+        const missing = movedUpdated.filter((n) => !existing.has(n.id));
+        return missing.length > 0 ? [...missing, ...updated] : updated;
+      });
+      if (viewerTarget && movedIdSet.has(viewerTarget.note.id)) {
         setViewerTarget(null);
       }
-      const displayLabel = targetPad?.name || 'notepad';
-      setMoveTargetNote(null);
-      showToast(`Moved to ${displayLabel}`);
+      setMoveTargetNotes([]);
+      showToast(
+        sourceNotes.length > 1
+          ? `Moved ${sourceNotes.length} links to ${displayLabel}`
+          : `Moved to ${displayLabel}`,
+        {
+          actionLabel: 'Undo',
+          durationMs: 6000,
+          onAction: () => {
+            void handleUndoMoveNotes(sourceNotes, previousNotepadId, targetNotepadId);
+          },
+        }
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not move note.');
+      showToast(
+        err instanceof Error
+          ? err.message
+          : padPickerMode === 'copy_to_draft'
+            ? 'Could not copy note.'
+            : 'Could not move note.'
+      );
     } finally {
       setMovingNote(false);
     }
   };
 
+  const handleExportBackup = useCallback(
+    async (format: 'json' | 'markdown') => {
+      if (!user || !settings || exportBusyFormat !== null) return;
+      setExportBusyFormat(format);
+      try {
+        const unlockedPads = notepads.filter((p) => isNotepadUnlocked(p));
+        const excludedCount = notepads.length - unlockedPads.length;
+        const fetchedEntries = await Promise.all(
+          unlockedPads.map(async (pad) => ({
+            padId: pad.id,
+            padNotes: await fetchAllNotesInNotepad(user.uid, pad.id),
+          }))
+        );
+        const notesByPadId: Record<string, NoteItem[]> = {};
+        for (const entry of fetchedEntries) {
+          notesByPadId[entry.padId] = entry.padNotes;
+        }
+        const payload = buildNoteyBackupPayload({
+          appVersion: __APP_VERSION__,
+          userUid: user.uid,
+          userEmail: user.email || '',
+          settings,
+          unlockedNotepads: unlockedPads,
+          excludedCount,
+          notesByPadId,
+        });
+        const filename = triggerBackupFileDownload(format, payload);
+        showToast(
+          `Exported ${payload.summary.noteCount} note${payload.summary.noteCount === 1 ? '' : 's'} to ${filename}`
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Backup export failed.');
+      } finally {
+        setExportBusyFormat(null);
+      }
+    },
+    [user, settings, exportBusyFormat, notepads, isNotepadUnlocked, showToast]
+  );
+
   const handleExecuteConfirmedDelete = async () => {
     if (!user || !confirmDelete) return;
     setDeletingBusy(true);
     try {
-      if (confirmDelete.type === 'note') {
-        const target = confirmDelete.note;
-        for (const att of target.attachments) {
-          if (att.driveFileId && driveConnected) {
-            await deleteDriveFile(att.driveFileId);
-          }
+      if (confirmDelete.type === 'notes') {
+        const targets = confirmDelete.notes;
+        const uid = user.uid;
+        const targetIdSet = new Set(targets.map((n) => n.id));
+        const token = targets.map((n) => n.id).join(',');
+        flushPendingNoteDelete();
+        setNotes((prev) => prev.filter((n) => !targetIdSet.has(n.id)));
+        setUnlockedNotesCache((prev) => prev.filter((n) => !targetIdSet.has(n.id)));
+        setGalleryPrivateNotes((prev) => prev.filter((n) => !targetIdSet.has(n.id)));
+        if (viewerTarget && targetIdSet.has(viewerTarget.note.id)) {
+          setViewerTarget(null);
         }
-        await removeQueuedMediaForNote(target.id);
-        await deleteNoteDoc(user.uid, target.id);
-        setNotes((prev) => prev.filter((n) => n.id !== target.id));
-        setUnlockedNotesCache((prev) => prev.filter((n) => n.id !== target.id));
-        setGalleryPrivateNotes((prev) => prev.filter((n) => n.id !== target.id));
-        if (viewerTarget?.note.id === target.id) setViewerTarget(null);
-        await refreshQueuedCount(user.uid);
-        showToast('Note deleted');
+        setConfirmDelete(null);
+
+        const timerId = window.setTimeout(() => {
+          pendingDeleteRef.current = null;
+          void commitNotesDelete(uid, targets);
+        }, 6000);
+        pendingDeleteRef.current = { uid, notes: targets, token, timerId };
+
+        showToast(
+          targets.length > 1 ? `Deleted ${targets.length} links` : 'Note deleted',
+          {
+            actionLabel: 'Undo',
+            durationMs: 6000,
+            onAction: () => {
+              const pending = pendingDeleteRef.current;
+              if (!pending || pending.token !== token) return;
+              window.clearTimeout(pending.timerId);
+              pendingDeleteRef.current = null;
+              restoreNotesToLocalState(pending.notes);
+              showToast('Delete undone');
+            },
+          }
+        );
+        return;
       } else if (confirmDelete.type === 'attachment') {
         const { note, attachment } = confirmDelete;
-        if (attachment.driveFileId && driveConnected) {
+        if (
+          attachment.driveFileId &&
+          driveConnected &&
+          !isDriveFileReferencedElsewhere(attachment.driveFileId, note.id)
+        ) {
           await deleteDriveFile(attachment.driveFileId);
         }
         if (attachment.localQueueId) {
@@ -1680,11 +2434,16 @@ function NoteyShell() {
         await refreshQueuedCount(user.uid);
         showToast('File deleted');
       } else if (confirmDelete.type === 'notepad') {
+        flushPendingNoteDelete();
         const pad = confirmDelete.notepad;
         const padNotes = await fetchAllNotesInNotepad(user.uid, pad.id);
         for (const n of padNotes) {
           for (const att of n.attachments) {
-            if (att.driveFileId && driveConnected) {
+            if (
+              att.driveFileId &&
+              driveConnected &&
+              !isDriveFileReferencedElsewhere(att.driveFileId, n.id)
+            ) {
               await deleteDriveFile(att.driveFileId);
             }
           }
@@ -1771,8 +2530,17 @@ function NoteyShell() {
 
   const confirmCopy = useMemo(() => {
     if (!confirmDelete) return null;
-    if (confirmDelete.type === 'note') {
-      const driveCount = confirmDelete.note.attachments.filter((a) => a.driveFileId).length;
+    if (confirmDelete.type === 'notes') {
+      const count = confirmDelete.notes.length;
+      if (count > 1) {
+        return {
+          title: `Delete ${count} links?`,
+          description: `This permanently deletes all ${count} links in this daily group.`,
+          label: `Delete ${count} links`,
+        };
+      }
+      const single = confirmDelete.notes[0];
+      const driveCount = single ? single.attachments.filter((a) => a.driveFileId).length : 0;
       return {
         title: 'Delete this note?',
         description:
@@ -1800,28 +2568,58 @@ function NoteyShell() {
   }, [confirmDelete]);
 
   // Early returns AFTER all hooks.
-  if (!authReady) {
+  if (!authReady && !hasSessionHint) {
     return (
-      <div className="h-[100dvh] overflow-y-auto flex items-center justify-center p-6 bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8] pt-safe pb-safe">
-        <div className="text-sm font-medium opacity-70">Loading Notey…</div>
-      </div>
+      <div className="h-[100dvh] w-full bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8] pt-safe pb-safe" />
     );
   }
 
-  if (!user) {
+  if (authReady && !user) {
     return (
-      <SignedOutScreen
-        onSignIn={() => void handleSignIn()}
-        isSigningIn={signingIn}
-        notice={authNotice}
-      />
+      <Suspense
+        fallback={
+          <div className="h-[100dvh] w-full bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8] pt-safe pb-safe" />
+        }
+      >
+        <SignedOutScreen
+          onSignIn={() => void handleSignIn()}
+          isSigningIn={signingIn}
+          notice={authNotice}
+        />
+      </Suspense>
     );
   }
 
-  if (bootstrapping || !settings || !activeNotepad) {
+  if (!authReady || !user || bootstrapping || !settings || !activeNotepad) {
     return (
-      <div className="h-[100dvh] overflow-y-auto flex items-center justify-center p-6 bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8] pt-safe pb-safe">
-        <div className="text-sm font-medium opacity-70">Opening Notey…</div>
+      <div className="h-[100dvh] w-full flex flex-col md:flex-row bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8] pt-safe pl-safe pr-safe overflow-hidden">
+        <aside className="hidden md:flex md:flex-col md:w-64 lg:w-72 xl:w-80 shrink-0 bg-[#FFFDF9] dark:bg-[#1E1E1E] border-r border-[#203151]/10 dark:border-white/10">
+          <div className="p-2.5 pt-3 space-y-1 border-b border-[#203151]/10 dark:border-white/10">
+            <div className="h-10 rounded-xl bg-[#203151]/10 dark:bg-white/10" />
+            <div className="h-10 rounded-xl bg-[#EFE9DC]/60 dark:bg-white/5" />
+            <div className="h-10 rounded-xl bg-[#EFE9DC]/60 dark:bg-white/5" />
+            <div className="h-10 rounded-xl bg-[#EFE9DC]/60 dark:bg-white/5" />
+          </div>
+          <div className="p-3 space-y-2.5">
+            <div className="h-11 rounded-xl bg-[#EFE9DC]/50 dark:bg-white/5" />
+            <div className="h-11 rounded-xl bg-[#EFE9DC]/40 dark:bg-white/5" />
+          </div>
+        </aside>
+        <div className="md:hidden shrink-0 h-12 bg-[#FFFDF9]/95 dark:bg-[#1E1E1E]/95 border-b border-[#203151]/10 dark:border-white/10 grid grid-cols-5">
+          <div className="m-2 rounded-lg bg-[#203151]/10 dark:bg-white/10" />
+          <div className="m-2 rounded-lg bg-[#EFE9DC]/60 dark:bg-white/5" />
+          <div className="m-2 rounded-lg bg-[#EFE9DC]/60 dark:bg-white/5" />
+          <div className="m-2 rounded-lg bg-[#EFE9DC]/60 dark:bg-white/5" />
+          <div className="m-2 rounded-lg bg-[#EFE9DC]/60 dark:bg-white/5" />
+        </div>
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col justify-between p-4">
+          <div className="h-10 max-w-md rounded-2xl bg-[#FFFDF9]/80 dark:bg-[#1E1E1E]/80 border border-[#203151]/8 dark:border-white/8" />
+          <div className="space-y-3 my-auto max-w-lg w-full">
+            <div className="h-16 rounded-2xl bg-[#FFFDF9]/80 dark:bg-[#1E1E1E]/80 border border-[#203151]/8 dark:border-white/8" />
+            <div className="h-12 w-3/4 rounded-2xl bg-[#FFFDF9]/65 dark:bg-[#1E1E1E]/65 border border-[#203151]/8 dark:border-white/8" />
+          </div>
+          <div className="h-12 rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10" />
+        </main>
       </div>
     );
   }
@@ -1859,57 +2657,12 @@ function NoteyShell() {
 
   return (
     <div className="h-[100dvh] w-full flex flex-col md:flex-row bg-[#F7F3EB] dark:bg-[#121212] text-[#203151] dark:text-[#F4F0E8] pt-safe pl-safe pr-safe overflow-hidden">
-      {/* Tablet & Desktop Left Sidebar Rail */}
+      {/* Tablet & Desktop Left Sidebar Rail (navigation starts directly at top) */}
       <aside className="hidden md:flex md:flex-col md:w-64 lg:w-72 xl:w-80 shrink-0 bg-[#FFFDF9] dark:bg-[#1E1E1E] border-r border-[#203151]/10 dark:border-white/10">
-        {/* Sidebar Header */}
-        <div className="h-14 px-4 flex items-center justify-between gap-2 border-b border-[#203151]/10 dark:border-white/10 shrink-0">
-          <button
-            type="button"
-            {...titleLongPress.handlers}
-            onClick={() => handleSelectTab('holding')}
-            aria-label="Notey home"
-            className="flex items-center gap-2.5 shrink-0 cursor-pointer long-press-target focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#203151] dark:focus-visible:ring-[#FFCB15] rounded-xl py-1 pr-1"
-          >
-            <span className="w-8 h-8 rounded-lg bg-[#203151] dark:bg-[#2E2E2E] flex items-center justify-center shrink-0">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="4" y="3" width="16" height="18" rx="3" stroke="#FFFDF9" strokeWidth="2" />
-                <path d="M8 8h8M8 12h6" stroke="#FFFDF9" strokeWidth="2" strokeLinecap="round" />
-                <circle cx="15.5" cy="16.5" r="2.5" fill="#FFCB15" />
-              </svg>
-            </span>
-            <span className="text-lg font-semibold tracking-tight whitespace-nowrap shrink-0">
-              Notey
-            </span>
-          </button>
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setEditingNotepad(null);
-                setNotepadEditorOpen(true);
-              }}
-              aria-label="New notepad"
-              title="New notepad"
-              className="w-9 h-9 rounded-xl flex items-center justify-center text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
-            >
-              <Plus className="w-[18px] h-[18px]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              aria-label="Settings"
-              title="Settings"
-              className="w-9 h-9 rounded-xl flex items-center justify-center text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
-            >
-              <Settings className="w-[18px] h-[18px]" />
-            </button>
-          </div>
-        </div>
-
         {/* Primary Sidebar Navigation */}
         <nav
           aria-label="Primary navigation"
-          className="p-2.5 space-y-1 border-b border-[#203151]/10 dark:border-white/10 shrink-0"
+          className="p-2.5 pt-3 space-y-1 border-b border-[#203151]/10 dark:border-white/10 shrink-0"
         >
           {(
             [
@@ -1918,14 +2671,18 @@ function NoteyShell() {
               { id: 'search', label: 'Overall Search', Icon: Search },
             ] as const
           ).map(({ id, label, Icon }) => {
-            const active = activeTab === id;
+            const active = activeTab === id && !settingsOpen;
+            const isHolding = id === 'holding';
             return (
               <button
                 key={id}
                 type="button"
+                {...(isHolding ? titleLongPress.handlers : {})}
                 onClick={() => handleSelectTab(id)}
                 aria-current={active ? 'page' : undefined}
                 className={`w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium transition-colors ${
+                  isHolding ? 'long-press-target' : ''
+                } ${
                   active
                     ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#121212] font-semibold'
                     : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC]/70 dark:hover:bg-white/8'
@@ -1936,6 +2693,19 @@ function NoteyShell() {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-expanded={settingsOpen}
+            className={`w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium transition-colors ${
+              settingsOpen
+                ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#121212] font-semibold'
+                : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC]/70 dark:hover:bg-white/8'
+            }`}
+          >
+            <Settings className="w-4 h-4 shrink-0" />
+            <span className="truncate">Settings</span>
+          </button>
         </nav>
 
         {/* Sidebar Notepads List */}
@@ -1949,36 +2719,51 @@ function NoteyShell() {
                 {visibleNotepads.length}
               </span>
             </div>
-            <div
-              role="group"
-              aria-label="Notepads layout"
-              className="flex items-center p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#121212]"
-            >
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div
+                role="group"
+                aria-label="Notepads layout"
+                className="flex items-center p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#121212]"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleTogglePadsViewMode('list')}
+                  aria-label="List view"
+                  aria-pressed={padsViewMode === 'list'}
+                  className={`w-7 h-7 rounded-[9px] flex items-center justify-center transition-colors ${
+                    padsViewMode === 'list'
+                      ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
+                      : 'text-[#203151]/55 dark:text-[#F4F0E8]/55 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTogglePadsViewMode('tile')}
+                  aria-label="Tile view"
+                  aria-pressed={padsViewMode === 'tile'}
+                  className={`w-7 h-7 rounded-[9px] flex items-center justify-center transition-colors ${
+                    padsViewMode === 'tile'
+                      ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
+                      : 'text-[#203151]/55 dark:text-[#F4F0E8]/55 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => handleTogglePadsViewMode('list')}
-                aria-label="List view"
-                aria-pressed={padsViewMode === 'list'}
-                className={`w-7 h-7 rounded-[9px] flex items-center justify-center transition-colors ${
-                  padsViewMode === 'list'
-                    ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
-                    : 'text-[#203151]/55 dark:text-[#F4F0E8]/55 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
-                }`}
+                onClick={() => {
+                  setEditingNotepad(null);
+                  setNotepadEditorDefaultType('standard');
+                  setNotepadEditorOpen(true);
+                }}
+                aria-label="New notepad"
+                title="New notepad"
+                className="w-8 h-8 rounded-xl flex items-center justify-center text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
               >
-                <List className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTogglePadsViewMode('tile')}
-                aria-label="Tile view"
-                aria-pressed={padsViewMode === 'tile'}
-                className={`w-7 h-7 rounded-[9px] flex items-center justify-center transition-colors ${
-                  padsViewMode === 'tile'
-                    ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] shadow-sm'
-                    : 'text-[#203151]/55 dark:text-[#F4F0E8]/55 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4" />
               </button>
             </div>
           </div>
@@ -2136,65 +2921,25 @@ function NoteyShell() {
         )}
       </aside>
 
-      {/* Mobile Top Navigation Bar */}
-      <header className="md:hidden shrink-0 z-30 bg-[#FFFDF9]/95 dark:bg-[#1E1E1E]/95 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
-        <div className="h-14 px-4 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            {...titleLongPress.handlers}
-            onClick={() => handleSelectTab('holding')}
-            className="flex items-center gap-2.5 shrink-0 cursor-pointer long-press-target focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#203151] dark:focus-visible:ring-[#FFCB15] rounded-xl py-1 pr-1"
-            aria-label="Notey home"
-          >
-            <span className="w-8 h-8 rounded-lg bg-[#203151] dark:bg-[#2E2E2E] flex items-center justify-center shrink-0">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="4" y="3" width="16" height="18" rx="3" stroke="#FFFDF9" strokeWidth="2" />
-                <path d="M8 8h8M8 12h6" stroke="#FFFDF9" strokeWidth="2" strokeLinecap="round" />
-                <circle cx="15.5" cy="16.5" r="2.5" fill="#FFCB15" />
-              </svg>
-            </span>
-            <span className="text-lg font-semibold tracking-tight whitespace-nowrap shrink-0">
-              Notey
-            </span>
-          </button>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {isPrivateRevealed && (
-              <button
-                type="button"
-                onClick={lockNow}
-                aria-label="Lock now"
-                className="h-9 px-3 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
-              >
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>Lock</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              aria-label="Settings"
-              title="Settings"
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#203151] dark:focus-visible:ring-[#FFCB15]"
-            >
-              <Settings className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
+      {/* Mobile Top Navigation Bar (moved up, no logo/name row, Settings integrated) */}
+      <header className="md:hidden shrink-0 z-30 bg-[#FFFDF9]/95 dark:bg-[#1E1E1E]/95 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10 flex items-stretch">
         <nav
           aria-label="Primary navigation"
-          className="grid grid-cols-4 border-t border-[#203151]/8 dark:border-white/8"
+          className="flex-1 min-w-0 grid grid-cols-5"
         >
           {navItems.map(({ id, label, Icon }) => {
-            const active = activeTab === id;
+            const active = activeTab === id && !settingsOpen;
+            const isHolding = id === 'holding';
             return (
               <button
                 key={id}
                 type="button"
+                {...(isHolding ? titleLongPress.handlers : {})}
                 onClick={() => handleSelectTab(id)}
                 aria-current={active ? 'page' : undefined}
                 className={`relative h-12 sm:h-11 px-1 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-[11px] sm:text-xs font-medium min-w-0 transition-colors ${
+                  isHolding ? 'long-press-target' : ''
+                } ${
                   active
                     ? 'text-[#203151] dark:text-[#FFCB15] font-semibold'
                     : 'text-[#203151]/58 dark:text-[#F4F0E8]/58'
@@ -2208,7 +2953,37 @@ function NoteyShell() {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Settings"
+            aria-expanded={settingsOpen}
+            className={`relative h-12 sm:h-11 px-1 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-[11px] sm:text-xs font-medium min-w-0 transition-colors ${
+              settingsOpen
+                ? 'text-[#203151] dark:text-[#FFCB15] font-semibold'
+                : 'text-[#203151]/58 dark:text-[#F4F0E8]/58'
+            }`}
+          >
+            <Settings className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-full leading-tight">Settings</span>
+            {settingsOpen && (
+              <span className="absolute bottom-0 left-2 right-2 sm:left-3 sm:right-3 h-[2px] rounded-full bg-[#203151] dark:bg-[#FFCB15]" />
+            )}
+          </button>
         </nav>
+
+        {isPrivateRevealed && (
+          <button
+            type="button"
+            onClick={lockNow}
+            aria-label="Lock now"
+            title="Lock now"
+            className="px-2.5 sm:px-3 shrink-0 border-l border-[#203151]/10 dark:border-white/10 bg-[#203151]/6 dark:bg-[#FFCB15]/12 text-[#203151] dark:text-[#FFCB15] text-[11px] font-semibold inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 whitespace-nowrap hover:opacity-90 transition-opacity"
+          >
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span className="leading-tight">Lock</span>
+          </button>
+        )}
       </header>
 
       {/* Main Content Area */}
@@ -2220,38 +2995,54 @@ function NoteyShell() {
         )}
 
         {activeTab === 'gallery' && (
-          <UnlockedGallery
-            notes={galleryNotes}
-            notepadsById={notepadsById}
-            loading={unlockedCacheLoading || (galleryIncludePrivate && galleryPrivateLoading)}
-            driveConnected={driveConnected}
-            driveReconnecting={driveState === 'reconnecting'}
-            showPrivateToggle={isPrivateRevealed}
-            includePrivate={galleryIncludePrivate}
-            onToggleIncludePrivate={() => setGalleryIncludePrivate((v) => !v)}
-            onRefresh={() => {
-              void loadUnlockedCache();
-              if (isPrivateRevealed && galleryIncludePrivate) {
-                void loadGalleryPrivateNotes();
-              }
-            }}
-            onConnectDrive={() => void handleConnectDrive()}
-            onOpenAttachment={(note, attachment) => setViewerTarget({ note, attachment })}
-          />
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-sm opacity-60">
+                Loading media…
+              </div>
+            }
+          >
+            <UnlockedGallery
+              notes={galleryNotes}
+              notepadsById={notepadsById}
+              loading={unlockedCacheLoading || (galleryIncludePrivate && galleryPrivateLoading)}
+              driveConnected={driveConnected}
+              driveReconnecting={driveState === 'reconnecting'}
+              showPrivateToggle={isPrivateRevealed}
+              includePrivate={galleryIncludePrivate}
+              onToggleIncludePrivate={() => setGalleryIncludePrivate((v) => !v)}
+              onRefresh={() => {
+                void loadUnlockedCache();
+                if (isPrivateRevealed && galleryIncludePrivate) {
+                  void loadGalleryPrivateNotes();
+                }
+              }}
+              onConnectDrive={() => void handleConnectDrive()}
+              onOpenAttachment={(note, attachment) => setViewerTarget({ note, attachment })}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'search' && (
-          <OverallSearchView
-            query={overallSearchQuery}
-            onQueryChange={setOverallSearchQuery}
-            notes={unlockedNotesCache}
-            notepadsById={notepadsById}
-            loading={unlockedCacheLoading}
-            onSelectResult={(note) => {
-              const pad = notepadsById[note.notepadId];
-              if (pad) selectNotepad(pad);
-            }}
-          />
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-sm opacity-60">
+                Loading search…
+              </div>
+            }
+          >
+            <OverallSearchView
+              query={overallSearchQuery}
+              onQueryChange={setOverallSearchQuery}
+              notes={unlockedNotesCache}
+              notepadsById={notepadsById}
+              loading={unlockedCacheLoading}
+              onSelectResult={(note) => {
+                const pad = notepadsById[note.notepadId];
+                if (pad) selectNotepad(pad);
+              }}
+            />
+          </Suspense>
         )}
 
         {showMobileNotepadsBrowser && (
@@ -2301,6 +3092,7 @@ function NoteyShell() {
                     type="button"
                     onClick={() => {
                       setEditingNotepad(null);
+                      setNotepadEditorDefaultType('standard');
                       setNotepadEditorOpen(true);
                     }}
                     className="h-9 px-3.5 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap hover:opacity-90 transition-opacity"
@@ -2575,9 +3367,40 @@ function NoteyShell() {
               );
               showToast('Restored previous version');
             }}
-            onRequestMoveNote={(note) => setMoveTargetNote(note)}
-            onRequestDeleteNote={(note) => setConfirmDelete({ type: 'note', note })}
+            onTogglePinNote={(note) => void handleTogglePinNote(note)}
+            onToggleImportantNote={(note) => void handleToggleImportantNote(note)}
+            onRequestMoveNote={(note) => {
+              setPadPickerMode('move');
+              setMoveTargetNotes([note]);
+            }}
+            onRequestMoveToStandard={(note) => {
+              setPadPickerMode('move_to_standard');
+              setMoveTargetNotes([note]);
+            }}
+            onRequestCopyToDraft={(note) => {
+              setPadPickerMode('copy_to_draft');
+              setMoveTargetNotes([note]);
+            }}
+            onRequestDeleteNote={(note) => setConfirmDelete({ type: 'notes', notes: [note] })}
             onToggleDeadLink={(note, url) => void handleToggleDeadLink(note, url)}
+            onTogglePinNotes={(groupNotes) => void handleTogglePinNotes(groupNotes)}
+            onToggleImportantNotes={(groupNotes) => void handleToggleImportantNotes(groupNotes)}
+            onToggleDeadLinksGroup={(entries) => void handleToggleDeadLinksGroup(entries)}
+            onRequestMoveNotes={(groupNotes) => {
+              setPadPickerMode('move');
+              setMoveTargetNotes(groupNotes);
+            }}
+            onRequestMoveNotesToStandard={(groupNotes) => {
+              setPadPickerMode('move_to_standard');
+              setMoveTargetNotes(groupNotes);
+            }}
+            onRequestCopyNotesToDraft={(groupNotes) => {
+              setPadPickerMode('copy_to_draft');
+              setMoveTargetNotes(groupNotes);
+            }}
+            onRequestDeleteNotes={(groupNotes) =>
+              setConfirmDelete({ type: 'notes', notes: groupNotes })
+            }
             onBulkCleanupLinks={handleBulkCleanupLinks}
             onOpenAttachment={(note, attachment) => setViewerTarget({ note, attachment })}
             onRetryQueue={() => void flushMediaQueue()}
@@ -2590,149 +3413,205 @@ function NoteyShell() {
         )}
       </main>
 
-      {/* Toast */}
+      {/* Toast / Undo Snackbar */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] px-4 py-2.5 text-sm font-medium shadow-lg text-center leading-snug max-w-[min(92vw,28rem)] break-words animate-sheet-up"
+          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] px-4 py-2 text-sm font-medium shadow-lg flex items-center gap-3 leading-snug max-w-[min(92vw,28rem)] animate-sheet-up"
         >
-          {toast}
+          <span className="break-words min-w-0">{toast.message}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toast.onAction;
+                setToast(null);
+                if (toastTimerRef.current !== null) {
+                  window.clearTimeout(toastTimerRef.current);
+                  toastTimerRef.current = null;
+                }
+                fn?.();
+              }}
+              className="shrink-0 px-2.5 py-1 -mr-1.5 rounded-lg bg-[#FFFDF9]/18 dark:bg-[#121212]/12 hover:bg-[#FFFDF9]/28 dark:hover:bg-[#121212]/22 text-xs font-semibold tracking-wide uppercase transition-colors"
+            >
+              {toast.actionLabel}
+            </button>
+          )}
         </div>
       )}
 
-      {/* Modals & Sheets */}
-      <PinModal
-        open={pinModalOpen}
-        mode={pinModalMode}
-        busy={pinModalBusy}
-        error={pinModalError}
-        biometricAvailable={biometricEnabled && biometricStatus.isAvailable && hasPinConfigured}
-        biometricBusy={biometricBusy}
-        biometricLabel={biometricStatus.label}
-        onRequestBiometric={() => void handleBiometricUnlock()}
-        onSubmitPin={(pin) => void handlePinSubmit(pin)}
-        onClose={() => setPinModalOpen(false)}
-      />
+      {/* Modals & Sheets (lazy-loaded on demand) */}
+      {pinModalOpen && (
+        <Suspense fallback={null}>
+          <PinModal
+            open={pinModalOpen}
+            mode={pinModalMode}
+            busy={pinModalBusy}
+            error={pinModalError}
+            biometricAvailable={biometricEnabled && biometricStatus.isAvailable && hasPinConfigured}
+            biometricBusy={biometricBusy}
+            biometricLabel={biometricStatus.label}
+            onRequestBiometric={() => void handleBiometricUnlock()}
+            onSubmitPin={(pin) => void handlePinSubmit(pin)}
+            onClose={() => setPinModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <NotepadEditorModal
-        open={notepadEditorOpen}
-        editingNotepad={editingNotepad}
-        busy={savingNotepad}
-        onSave={(data) => void handleSaveNotepad(data)}
-        onClose={() => {
-          setNotepadEditorOpen(false);
-          setEditingNotepad(null);
-        }}
-      />
+      {notepadEditorOpen && (
+        <Suspense fallback={null}>
+          <NotepadEditorModal
+            open={notepadEditorOpen}
+            editingNotepad={editingNotepad}
+            defaultPadType={notepadEditorDefaultType}
+            busy={savingNotepad}
+            onSave={(data) => void handleSaveNotepad(data)}
+            onClose={() => {
+              setNotepadEditorOpen(false);
+              setEditingNotepad(null);
+              setNotepadEditorDefaultType('standard');
+            }}
+          />
+        </Suspense>
+      )}
 
-      <MoveSheet
-        open={Boolean(moveTargetNote)}
-        noteLabel={
-          moveTargetNote?.text.slice(0, 60) ||
-          moveTargetNote?.attachments[0]?.name ||
-          'Note'
-        }
-        currentNotepadId={moveTargetNote?.notepadId || activeNotepadId}
-        notepads={notepads}
-        isPrivateRevealed={isPrivateRevealed}
-        hasPinConfigured={hasPinConfigured}
-        busy={movingNote}
-        onMove={(padId) => void handleMoveNote(padId)}
-        onRequestRevealPin={openRevealPinPrompt}
-        onClose={() => setMoveTargetNote(null)}
-      />
-
-      <SettingsModal
-        open={settingsOpen}
-        userEmail={user.email || ''}
-        settings={settings}
-        driveConnected={driveConnected}
-        driveState={driveState}
-        driveBusy={driveBusy}
-        queuedCount={queuedCount}
-        flushingQueue={flushingQueue}
-        isPrivateRevealed={isPrivateRevealed}
-        biometricStatus={biometricStatus}
-        biometricEnabled={biometricEnabled}
-        biometricToggleBusy={biometricToggleBusy}
-        defaultDailyView={defaultDailyView}
-        padsViewMode={padsViewMode}
-        autoSplitLinks={autoSplitLinks}
-        openHoldingOnShare={openHoldingOnShare}
-        galleryIncludePrivate={galleryIncludePrivate}
-        onToggleBiometric={(enabled) => void handleToggleBiometric(enabled)}
-        onChangeTheme={(themePreference) => {
-          void updateVaultPreferences(user.uid, { themePreference }, settings).then(setSettings);
-        }}
-        onChangeAutoLock={(autoLockMinutes: AutoLockMinutes) => {
-          void updateVaultPreferences(user.uid, { autoLockMinutes }, settings).then(setSettings);
-        }}
-        onToggleLockOnHide={(lockOnHide) => {
-          void updateVaultPreferences(user.uid, { lockOnHide }, settings).then(setSettings);
-        }}
-        onToggleDefaultDailyView={handleToggleDefaultDailyView}
-        onTogglePadsViewMode={handleTogglePadsViewMode}
-        onToggleAutoSplitLinks={handleToggleAutoSplitLinks}
-        onToggleOpenHoldingOnShare={handleToggleOpenHoldingOnShare}
-        onToggleGalleryIncludePrivate={setGalleryIncludePrivate}
-        onConnectDrive={() => void handleConnectDrive()}
-        onDisconnectDrive={() => {
-          clearInMemoryDriveToken({ nextState: 'disconnected', disableAutoConnect: true });
-          clearDrivePreviewCache();
-          showToast('Google Drive disconnected');
-        }}
-        onFlushQueue={() => void flushMediaQueue()}
-        onSetupOrChangePin={() => {
-          setPendingPinIntent({ kind: 'setup_pin' });
-          setPinModalMode('setup');
-          setPinModalError(null);
-          setPinModalOpen(true);
-        }}
-        onLockNow={lockNow}
-        onSignOut={() => {
-          void signOutNotey().then(() => {
-            if (Capacitor.isNativePlatform()) {
-              setMobileShowStream(false);
+      {moveTargetNotes.length > 0 && (
+        <Suspense fallback={null}>
+          <MoveSheet
+            open={moveTargetNotes.length > 0}
+            mode={padPickerMode}
+            noteLabel={
+              moveTargetNotes.length > 1
+                ? `${moveTargetNotes.length} links`
+                : moveTargetNotes[0]?.text.slice(0, 60) ||
+                  moveTargetNotes[0]?.attachments[0]?.name ||
+                  'Note'
             }
-          });
-        }}
-        onClose={() => setSettingsOpen(false)}
-      />
+            currentNotepadId={moveTargetNotes[0]?.notepadId || activeNotepadId}
+            notepads={notepads}
+            isPrivateRevealed={isPrivateRevealed}
+            hasPinConfigured={hasPinConfigured}
+            busy={movingNote}
+            onMove={(padId) => void handleMoveNote(padId)}
+            onCreateDraftPad={() => {
+              setMoveTargetNotes([]);
+              setEditingNotepad(null);
+              setNotepadEditorDefaultType('draft');
+              setNotepadEditorOpen(true);
+            }}
+            onRequestRevealPin={openRevealPinPrompt}
+            onClose={() => setMoveTargetNotes([])}
+          />
+        </Suspense>
+      )}
 
-      <MediaViewerModal
-        open={Boolean(viewerTarget)}
-        attachment={viewerTarget?.attachment || null}
-        driveConnected={driveConnected}
-        onConnectDrive={() => void handleConnectDrive()}
-        onMoveNote={
-          viewerTarget
-            ? () => {
-                setMoveTargetNote(viewerTarget.note);
-              }
-            : undefined
-        }
-        onRequestDelete={
-          viewerTarget
-            ? () =>
-                setConfirmDelete({
-                  type: 'attachment',
-                  note: viewerTarget.note,
-                  attachment: viewerTarget.attachment,
-                })
-            : undefined
-        }
-        onClose={() => setViewerTarget(null)}
-      />
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsOpen}
+            userEmail={user.email || ''}
+            settings={settings}
+            driveConnected={driveConnected}
+            driveState={driveState}
+            driveBusy={driveBusy}
+            queuedCount={queuedCount}
+            flushingQueue={flushingQueue}
+            isPrivateRevealed={isPrivateRevealed}
+            biometricStatus={biometricStatus}
+            biometricEnabled={biometricEnabled}
+            biometricToggleBusy={biometricToggleBusy}
+            defaultDailyView={defaultDailyView}
+            padsViewMode={padsViewMode}
+            autoSplitLinks={autoSplitLinks}
+            openHoldingOnShare={openHoldingOnShare}
+            galleryIncludePrivate={galleryIncludePrivate}
+            onToggleBiometric={(enabled) => void handleToggleBiometric(enabled)}
+            onChangeTheme={(themePreference) => {
+              void updateVaultPreferences(user.uid, { themePreference }, settings).then(setSettings);
+            }}
+            onChangeAutoLock={(autoLockMinutes: AutoLockMinutes) => {
+              void updateVaultPreferences(user.uid, { autoLockMinutes }, settings).then(setSettings);
+            }}
+            onToggleLockOnHide={(lockOnHide) => {
+              void updateVaultPreferences(user.uid, { lockOnHide }, settings).then(setSettings);
+            }}
+            onToggleDefaultDailyView={handleToggleDefaultDailyView}
+            onTogglePadsViewMode={handleTogglePadsViewMode}
+            onToggleAutoSplitLinks={handleToggleAutoSplitLinks}
+            onToggleOpenHoldingOnShare={handleToggleOpenHoldingOnShare}
+            onToggleGalleryIncludePrivate={setGalleryIncludePrivate}
+            onConnectDrive={() => void handleConnectDrive()}
+            onDisconnectDrive={() => {
+              clearInMemoryDriveToken({ nextState: 'disconnected', disableAutoConnect: true });
+              clearDrivePreviewCache();
+              showToast('Google Drive disconnected');
+            }}
+            onFlushQueue={() => void flushMediaQueue()}
+            onSetupOrChangePin={() => {
+              setPendingPinIntent({ kind: 'setup_pin' });
+              setPinModalMode('setup');
+              setPinModalError(null);
+              setPinModalOpen(true);
+            }}
+            onLockNow={lockNow}
+            exportBusyFormat={exportBusyFormat}
+            onExportBackup={(format) => void handleExportBackup(format)}
+            onSignOut={() => {
+              flushPendingNoteDelete();
+              void signOutNotey().then(() => {
+                if (Capacitor.isNativePlatform()) {
+                  setMobileShowStream(false);
+                }
+              });
+            }}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <ConfirmModal
-        open={Boolean(confirmDelete && confirmCopy)}
-        title={confirmCopy?.title || ''}
-        description={confirmCopy?.description || ''}
-        confirmLabel={confirmCopy?.label || 'Delete'}
-        busy={deletingBusy}
-        onConfirm={() => void handleExecuteConfirmedDelete()}
-        onCancel={() => setConfirmDelete(null)}
-      />
+      {Boolean(viewerTarget) && (
+        <Suspense fallback={null}>
+          <MediaViewerModal
+            open={Boolean(viewerTarget)}
+            attachment={viewerTarget?.attachment || null}
+            driveConnected={driveConnected}
+            onConnectDrive={() => void handleConnectDrive()}
+            onMoveNote={
+              viewerTarget
+                ? () => {
+                    setPadPickerMode('move');
+                    setMoveTargetNotes([viewerTarget.note]);
+                  }
+                : undefined
+            }
+            onRequestDelete={
+              viewerTarget
+                ? () =>
+                    setConfirmDelete({
+                      type: 'attachment',
+                      note: viewerTarget.note,
+                      attachment: viewerTarget.attachment,
+                    })
+                : undefined
+            }
+            onClose={() => setViewerTarget(null)}
+          />
+        </Suspense>
+      )}
+
+      {Boolean(confirmDelete && confirmCopy) && (
+        <Suspense fallback={null}>
+          <ConfirmModal
+            open={Boolean(confirmDelete && confirmCopy)}
+            title={confirmCopy?.title || ''}
+            description={confirmCopy?.description || ''}
+            confirmLabel={confirmCopy?.label || 'Delete'}
+            busy={deletingBusy}
+            onConfirm={() => void handleExecuteConfirmedDelete()}
+            onCancel={() => setConfirmDelete(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -4,7 +4,9 @@ import {
   doc,
   documentId,
   getDoc,
+  getDocFromCache,
   getDocs,
+  getDocsFromCache,
   limit,
   orderBy,
   query,
@@ -132,6 +134,8 @@ function mapNote(snap: QueryDocumentSnapshot | { id: string; data: () => Record<
       .slice(0, MAX_LINKS_PER_NOTE),
     revisions: revisions.length > 0 ? revisions : undefined,
     attachments: rawAttachments.slice(0, MAX_ATTACHMENTS_PER_NOTE) as NoteAttachment[],
+    isPinned: Boolean(data.isPinned),
+    isImportant: Boolean(data.isImportant),
     dateKey:
       typeof data.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dateKey)
         ? data.dateKey
@@ -143,6 +147,77 @@ function mapNote(snap: QueryDocumentSnapshot | { id: string; data: () => Record<
   };
 }
 
+export interface CachedVaultSnapshot {
+  settings: VaultSettings;
+  notepads: Notepad[];
+  holdingNotes: NoteItem[];
+  holdingLastDoc: QueryDocumentSnapshot | null;
+  holdingHasMore: boolean;
+}
+
+/**
+ * Reads vault settings, notepads, and Holding Area notes strictly from Firestore's
+ * local persistent cache in parallel so returning launches render immediately without
+ * waiting for network round-trips. Returns null on cold/incomplete cache.
+ */
+export async function readCachedVaultAndHolding(
+  uid: string
+): Promise<CachedVaultSnapshot | null> {
+  const settingsPath = `users/${uid}/vaultSettings/${VAULT_SETTINGS_DOC_ID}`;
+  const padsPath = `users/${uid}/privateNotepads`;
+  const notesPath = `users/${uid}/privateNotes`;
+
+  try {
+    const sRef = doc(db, settingsPath);
+    const padsQuery = query(
+      collection(db, padsPath),
+      where('ownerUid', '==', uid),
+      orderBy('sortOrder', 'asc'),
+      orderBy(documentId(), 'asc'),
+      limit(100)
+    );
+    const holdingNotesQuery = query(
+      collection(db, notesPath),
+      where('ownerUid', '==', uid),
+      where('notepadId', '==', HOLDING_AREA_ID),
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(PAGE_SIZE + 1)
+    );
+
+    const [sSnap, padsSnap, notesSnap] = await Promise.all([
+      getDocFromCache(sRef),
+      getDocsFromCache(padsQuery),
+      getDocsFromCache(holdingNotesQuery),
+    ]);
+
+    if (!sSnap.exists() || padsSnap.docs.length === 0) {
+      return null;
+    }
+
+    const settings = mapSettings(sSnap.data() as Record<string, unknown>, uid);
+    const notepads = padsSnap.docs.map((d) => mapNotepad(d).notepad);
+    const hasHolding = notepads.some((p) => p.id === HOLDING_AREA_ID || p.isSystemHolding);
+    if (!hasHolding) {
+      return null;
+    }
+
+    const hasMore = notesSnap.docs.length > PAGE_SIZE;
+    const docs = hasMore ? notesSnap.docs.slice(0, PAGE_SIZE) : notesSnap.docs;
+    const holdingNotes = docs.map((d) => mapNote(d)).reverse();
+
+    return {
+      settings,
+      notepads,
+      holdingNotes,
+      holdingLastDoc: docs.length > 0 ? docs[docs.length - 1] : null,
+      holdingHasMore: hasMore,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function ensureVaultBootstrap(uid: string): Promise<{
   settings: VaultSettings;
   notepads: Notepad[];
@@ -151,23 +226,28 @@ export async function ensureVaultBootstrap(uid: string): Promise<{
   const holdingPath = `users/${uid}/privateNotepads/${HOLDING_AREA_ID}`;
   const padsColPath = `users/${uid}/privateNotepads`;
 
-  let settings: VaultSettings;
   const sRef = doc(db, settingsPath);
   let sExists = false;
   let sData: Record<string, unknown> | null = null;
+  let notepads: Notepad[] = [];
+
   try {
-    const sSnap = await getDoc(sRef);
+    const [sSnap, loadedPads] = await Promise.all([getDoc(sRef), listNotepads(uid)]);
     sExists = sSnap.exists();
     if (sExists) {
       sData = sSnap.data() as Record<string, unknown>;
     }
+    notepads = loadedPads;
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, settingsPath);
   }
 
-  if (sExists && sData) {
-    settings = mapSettings(sData, uid);
-  } else {
+  let settings: VaultSettings;
+  const ensureSettingsPromise: Promise<void> = (async () => {
+    if (sExists && sData) {
+      settings = mapSettings(sData, uid);
+      return;
+    }
     try {
       await setDoc(sRef, {
         ownerUid: uid,
@@ -188,39 +268,38 @@ export async function ensureVaultBootstrap(uid: string): Promise<{
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, settingsPath);
     }
-  }
+  })();
 
-  const hRef = doc(db, holdingPath);
-  let hExists = false;
-  try {
-    const hSnap = await getDoc(hRef);
-    hExists = hSnap.exists();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, holdingPath);
-  }
-
-  if (!hExists) {
+  const hasHolding = notepads.some((p) => p.id === HOLDING_AREA_ID || p.isSystemHolding);
+  const ensureHoldingPromise: Promise<void> = (async () => {
+    if (hasHolding) return;
+    const hRef = doc(db, holdingPath);
     try {
-      await setDoc(hRef, {
-        ownerUid: uid,
-        name: 'Holding Area',
-        color: '#203151',
-        privacyMode: 'standard',
-        isSystemHolding: true,
-        sortOrder: 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const hSnap = await getDoc(hRef);
+      if (!hSnap.exists()) {
+        await setDoc(hRef, {
+          ownerUid: uid,
+          name: 'Holding Area',
+          color: '#203151',
+          privacyMode: 'standard',
+          isSystemHolding: true,
+          sortOrder: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      notepads = await listNotepads(uid);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, holdingPath);
     }
-  }
+  })();
 
-  const notepads = await listNotepads(uid);
+  await Promise.all([ensureSettingsPromise, ensureHoldingPromise]);
+
   if (notepads.length === 0) {
     handleFirestoreError(new Error('Holding Area bootstrap failed'), OperationType.LIST, padsColPath);
   }
-  return { settings, notepads };
+  return { settings: settings!, notepads };
 }
 
 export async function listNotepads(uid: string): Promise<Notepad[]> {
@@ -514,6 +593,8 @@ export interface BatchNoteInput {
   links: string[];
   deadLinks?: string[];
   attachments: NoteAttachment[];
+  isPinned?: boolean;
+  isImportant?: boolean;
   dateKey?: string;
   source: NoteSource;
 }
@@ -545,6 +626,12 @@ export async function createNote(uid: string, input: BatchNoteInput): Promise<No
   if (cleanDeadLinks.length > 0) {
     payload.deadLinks = cleanDeadLinks;
   }
+  if (input.isPinned) {
+    payload.isPinned = true;
+  }
+  if (input.isImportant) {
+    payload.isImportant = true;
+  }
 
   try {
     await setDoc(doc(db, path), payload);
@@ -556,6 +643,8 @@ export async function createNote(uid: string, input: BatchNoteInput): Promise<No
       links: cleanLinks,
       deadLinks: cleanDeadLinks,
       attachments: cleanAttachments,
+      isPinned: Boolean(input.isPinned),
+      isImportant: Boolean(input.isImportant),
       dateKey,
       source: input.source,
       createdAt: now,
@@ -773,6 +862,129 @@ export async function moveNoteToNotepad(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function moveNotesBatch(
+  uid: string,
+  noteIds: string[],
+  targetNotepadId: string
+): Promise<void> {
+  if (noteIds.length === 0) return;
+  const colPath = `users/${uid}/privateNotes`;
+  try {
+    for (let i = 0; i < noteIds.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const noteId of noteIds.slice(i, i + 400)) {
+        batch.update(doc(db, `${colPath}/${noteId}`), {
+          notepadId: targetNotepadId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, colPath);
+  }
+}
+
+export async function updateNotePinned(
+  uid: string,
+  noteId: string,
+  isPinned: boolean
+): Promise<void> {
+  const path = `users/${uid}/privateNotes/${noteId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      isPinned,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateNotesPinnedBatch(
+  uid: string,
+  noteIds: string[],
+  isPinned: boolean
+): Promise<void> {
+  if (noteIds.length === 0) return;
+  const colPath = `users/${uid}/privateNotes`;
+  try {
+    for (let i = 0; i < noteIds.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const noteId of noteIds.slice(i, i + 400)) {
+        batch.update(doc(db, `${colPath}/${noteId}`), {
+          isPinned,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, colPath);
+  }
+}
+
+export async function updateNoteImportant(
+  uid: string,
+  noteId: string,
+  isImportant: boolean
+): Promise<void> {
+  const path = `users/${uid}/privateNotes/${noteId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      isImportant,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateNotesImportantBatch(
+  uid: string,
+  noteIds: string[],
+  isImportant: boolean
+): Promise<void> {
+  if (noteIds.length === 0) return;
+  const colPath = `users/${uid}/privateNotes`;
+  try {
+    for (let i = 0; i < noteIds.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const noteId of noteIds.slice(i, i + 400)) {
+        batch.update(doc(db, `${colPath}/${noteId}`), {
+          isImportant,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, colPath);
+  }
+}
+
+export async function updateNotesDeadLinksBatch(
+  uid: string,
+  updates: { noteId: string; deadLinks: string[] }[]
+): Promise<void> {
+  if (updates.length === 0) return;
+  const colPath = `users/${uid}/privateNotes`;
+  try {
+    for (let i = 0; i < updates.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const item of updates.slice(i, i + 400)) {
+        batch.update(doc(db, `${colPath}/${item.noteId}`), {
+          deadLinks: item.deadLinks.slice(0, MAX_LINKS_PER_NOTE),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, colPath);
   }
 }
 

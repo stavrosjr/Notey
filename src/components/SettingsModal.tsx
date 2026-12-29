@@ -2,6 +2,8 @@ import {
   Cloud,
   CloudOff,
   Download,
+  FileJson,
+  FileText,
   Fingerprint,
   Lock,
   LogOut,
@@ -46,6 +48,8 @@ interface SettingsModalProps {
   onFlushQueue: () => void;
   onSetupOrChangePin: () => void;
   onLockNow: () => void;
+  exportBusyFormat?: 'json' | 'markdown' | null;
+  onExportBackup: (format: 'json' | 'markdown') => void;
   onSignOut: () => void;
   onClose: () => void;
 }
@@ -134,6 +138,8 @@ export function SettingsModal({
   onFlushQueue,
   onSetupOrChangePin,
   onLockNow,
+  exportBusyFormat = null,
+  onExportBackup,
   onSignOut,
   onClose,
 }: SettingsModalProps) {
@@ -383,6 +389,38 @@ export function SettingsModal({
                   onChange={onToggleBiometric}
                 />
               )}
+            </div>
+          </section>
+
+          {/* Local Backup / Export */}
+          <section className="py-2.5 space-y-2">
+            <div>
+              <h3 className="text-xs font-medium text-[#203151]/50 dark:text-[#F4F0E8]/50">
+                Backup &amp; export
+              </h3>
+              <p className="mt-0.5 text-[11.5px] leading-snug text-[#203151]/55 dark:text-[#F4F0E8]/55">
+                Download unlocked notes, pads, metadata, and Drive file references.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={exportBusyFormat !== null}
+                onClick={() => onExportBackup('json')}
+                className="min-h-[40px] px-3 rounded-xl bg-[#EFE9DC] dark:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-50 transition-opacity"
+              >
+                <FileJson className="w-3.5 h-3.5 shrink-0" />
+                <span>{exportBusyFormat === 'json' ? 'Exporting…' : 'Export JSON'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={exportBusyFormat !== null}
+                onClick={() => onExportBackup('markdown')}
+                className="min-h-[40px] px-3 rounded-xl bg-[#EFE9DC] dark:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-50 transition-opacity"
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>{exportBusyFormat === 'markdown' ? 'Exporting…' : 'Export Markdown'}</span>
+              </button>
             </div>
           </section>
 

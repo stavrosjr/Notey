@@ -144,6 +144,8 @@ service cloud.firestore {
           'deadLinks',
           'revisions',
           'attachments',
+          'isPinned',
+          'isImportant',
           'dateKey',
           'source',
           'createdAt',
@@ -179,6 +181,8 @@ service cloud.firestore {
         && data.attachments is list
         && data.attachments.size() <= 10
         && (data.attachments.size() == 0 || data.attachments[0] is map)
+        && (!('isPinned' in data) || data.isPinned is bool)
+        && (!('isImportant' in data) || data.isImportant is bool)
         && data.dateKey is string
         && data.dateKey.size() == 10
         && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -273,6 +277,9 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly(['attachments', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'attachments', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'deadLinks', 'attachments', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['isImportant', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'isImportant', 'updatedAt'])
         );
       allow delete: if isVerifiedOwner(uid)
         && isValidId(noteId)

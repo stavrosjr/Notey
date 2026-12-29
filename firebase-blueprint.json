@@ -48,6 +48,8 @@
         "deadLinks": { "type": "array" },
         "revisions": { "type": "array" },
         "attachments": { "type": "array" },
+        "isPinned": { "type": "boolean" },
+        "isImportant": { "type": "boolean" },
         "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "source": { "type": "string", "enum": ["composer", "share_intent", "pwa_share"] },
         "createdAt": { "type": "string", "format": "date-time" },

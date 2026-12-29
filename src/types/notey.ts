@@ -62,6 +62,8 @@ export interface NoteItem {
   deadLinks?: string[];
   revisions?: NoteRevision[];
   attachments: NoteAttachment[];
+  isPinned?: boolean;
+  isImportant?: boolean;
   dateKey: string; // YYYY-MM-DD local date used for single-header date grouping
   source: NoteSource;
   createdAt: number;
