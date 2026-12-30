@@ -13,6 +13,7 @@ import {
   Link2Off,
   Lock,
   MoreVertical,
+  Palette,
   Paperclip,
   Pin,
   Search,
@@ -54,6 +55,9 @@ const RevisionHistoryModal = lazy(() =>
 );
 const RichNoteEditorModal = lazy(() =>
   import('./RichNoteEditorModal').then((m) => ({ default: m.RichNoteEditorModal }))
+);
+const DrawingPadModal = lazy(() =>
+  import('./DrawingPadModal').then((m) => ({ default: m.DrawingPadModal }))
 );
 
 interface NotepadStreamProps {
@@ -177,6 +181,7 @@ export function NotepadStream({
   const [richEditorNoteId, setRichEditorNoteId] = useState<string | null>(null);
   const [richEditorInitialText, setRichEditorInitialText] = useState('');
   const [richEditorBusy, setRichEditorBusy] = useState(false);
+  const [drawingOpen, setDrawingOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -192,6 +197,7 @@ export function NotepadStream({
     setMoreMenuOpen(false);
     setComposerLangMenuOpen(false);
     setRichEditorOpen(false);
+    setDrawingOpen(false);
     setHistoryNoteId(null);
   }, [notepad.id, defaultLinkViewMode]);
 
@@ -1599,9 +1605,21 @@ export function NotepadStream({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   aria-label="Attach files"
-                  className="min-w-[40px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] flex items-center justify-center shrink-0 hover:opacity-90"
+                  className="min-w-[38px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] flex items-center justify-center shrink-0 hover:opacity-90"
                 >
                   <Paperclip className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setComposerLangMenuOpen(false);
+                    setDrawingOpen(true);
+                  }}
+                  aria-label="New drawing"
+                  title="Draw a note"
+                  className="min-w-[38px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] flex items-center justify-center shrink-0 hover:opacity-90"
+                >
+                  <Palette className="w-5 h-5" />
                 </button>
                 <button
                   type="button"
@@ -1612,7 +1630,7 @@ export function NotepadStream({
                   aria-label={composerExpanded ? 'Collapse formatting toolbar' : 'Expand formatting toolbar'}
                   aria-expanded={composerExpanded}
                   title={composerExpanded ? 'Collapse composer' : 'Format & code'}
-                  className={`min-w-[40px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                  className={`min-w-[38px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                     composerExpanded
                       ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#363636] dark:text-[#FFCB15]'
                       : 'bg-[#EFE9DC] dark:bg-[#2A2A2A] hover:opacity-90'
@@ -1673,6 +1691,20 @@ export function NotepadStream({
                 setRichEditorNoteId(null);
               }
             }}
+          />
+        </Suspense>
+      )}
+
+      {drawingOpen && (
+        <Suspense fallback={null}>
+          <DrawingPadModal
+            open={drawingOpen}
+            notepadName={notepad.name}
+            backHandlerRef={backHandlerRef}
+            onSave={async (file, caption) => {
+              await onSendNote(caption, [file]);
+            }}
+            onClose={() => setDrawingOpen(false)}
           />
         </Suspense>
       )}

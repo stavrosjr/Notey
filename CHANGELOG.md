@@ -1,5 +1,8 @@
 # Changelog
 
+- **0.12.0**: Expanded Drawing Pad Full-Screen mode to fill the entire viewport edge-to-edge with auto-refit on toggle/resize, and added an in-memory Layers system (add, rename, duplicate, delete, reorder, show/hide, lock, per-layer opacity, non-destructive erasing, and merge down) that flattens visible layers into the saved PNG.
+- **0.11.0**: Added a Full-Screen toggle button, image import with drag/resize placement before committing, and long-press + `Ctrl+V` paste (for clipboard images and text) to the Drawing Pad.
+- **0.10.0**: Added a full-screen Drawing Pad note tool (Palette button beside Attach/Expand in the composer) with brushes, eraser, shapes, text, colors, Plain/Grid/Lined paper backgrounds, undo/redo, zoom/pan, PNG download, and Google Drive + offline queue saving; stopped automatic web Google OAuth popups and added a native silent-refresh failure cooldown to prevent repeated login prompts.
 - **0.9.4**: Removed the redundant sub-bar with PIN lock and Hidden toggle switches underneath the header in favor of the header privacy mode dropdown menu.
 - **0.9.3**: Combined all unpinned notes from the same calendar day (links, text notes, and media/file attachments) into a single message card in Daily view, preserving synced attachments when copying a combined day to a Draft pad and fixing multi-link dead-flag updates.
 - **0.9.2**: Updated the combined Daily link view to keep link rows full-width and clickable without per-row buttons, moved the link count bar to the bottom of each combined card, and added batch card actions (Pin, Important, Copy all, Flag dead, To Standard/Draft, Move, and Delete with 6-second Undo) directly in the bottom bar.

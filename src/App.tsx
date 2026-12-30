@@ -99,7 +99,9 @@ import {
 import {
   clearInMemoryDriveToken,
   connectGoogleDriveAccess,
+  getDriveConnectionState,
   isDriveTokenExpiringSoon,
+  isSilentDriveRefreshInCooldown,
   refreshGoogleDriveAccessSilently,
   shouldAutoReconnectDrive,
   signInWithGoogleIdentity,
@@ -655,8 +657,11 @@ function NoteyShell() {
   useEffect(() => {
     if (!user || !settings) return;
     const maybeRenewOnResume = () => {
+      if (!Capacitor.isNativePlatform()) return;
       if (biometricBusyRef.current || !navigator.onLine) return;
       if (!shouldAutoReconnectDrive(user.uid, Boolean(settings.driveFolderId))) return;
+      if (getDriveConnectionState() === 'needs_reconnect') return;
+      if (isSilentDriveRefreshInCooldown()) return;
       if (isDriveTokenExpiringSoon()) {
         void refreshGoogleDriveAccessSilently({ keepConnectedOnFailure: true });
       }

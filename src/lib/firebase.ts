@@ -66,36 +66,7 @@ export type DriveConnectionState =
 
 const DEFAULT_TOKEN_TTL_MS = 55 * 60 * 1000;
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
-const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
-const GIS_TIMEOUT_MS = 3500;
-
-interface GisTokenResponse {
-  access_token?: string;
-  expires_in?: number | string;
-  error?: string;
-}
-
-interface GisTokenClient {
-  requestAccessToken: (overrideConfig?: { prompt?: string; login_hint?: string; hint?: string }) => void;
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        oauth2?: {
-          initTokenClient: (config: {
-            client_id: string;
-            scope: string;
-            hint?: string;
-            callback: (response: GisTokenResponse) => void;
-            error_callback?: (error: { type?: string; message?: string }) => void;
-          }) => GisTokenClient;
-        };
-      };
-    };
-  }
-}
+const SILENT_REFRESH_COOLDOWN_MS = 15 * 60 * 1000;
 
 // Strictly in-memory OAuth access token storage (never localStorage or sessionStorage).
 let inMemoryDriveAccessToken: string | null = null;
@@ -103,10 +74,15 @@ let driveTokenExpiresAtMs: number | null = null;
 let driveConnectionState: DriveConnectionState = 'disconnected';
 let driveRefreshTimer: number | null = null;
 let inFlightDriveRefresh: Promise<string | null> | null = null;
-let gisScriptPromise: Promise<boolean> | null = null;
+let lastSilentRefreshFailureAtMs: number | null = null;
 let driveTokenListeners = new Set<(connected: boolean) => void>();
 let driveStateListeners = new Set<(state: DriveConnectionState) => void>();
 let nativeSocialInitialized = false;
+
+export function isSilentDriveRefreshInCooldown(): boolean {
+  if (lastSilentRefreshFailureAtMs === null) return false;
+  return Date.now() - lastSilentRefreshFailureAtMs < SILENT_REFRESH_COOLDOWN_MS;
+}
 
 function getDriveAutoConnectKey(uid: string): string {
   return `${DRIVE_AUTO_CONNECT_STORAGE_PREFIX}${uid}`;
@@ -162,6 +138,8 @@ function setDriveConnectionState(next: DriveConnectionState): void {
 
 function scheduleProactiveDriveRefresh(): void {
   clearDriveRefreshTimer();
+  // Web GIS token refreshes open popup windows even with prompt='none', so only renew automatically on native Android.
+  if (!Capacitor.isNativePlatform()) return;
   if (!inMemoryDriveAccessToken || !driveTokenExpiresAtMs) return;
   const uid = auth.currentUser?.uid;
   if (!uid) return;
@@ -188,6 +166,7 @@ function storeInMemoryDriveToken(token: string, expiresInSeconds?: number | stri
 
   inMemoryDriveAccessToken = token;
   driveTokenExpiresAtMs = Date.now() + ttlMs;
+  lastSilentRefreshFailureAtMs = null;
   driveConnectionState = 'connected';
   if (auth.currentUser?.uid) {
     writeDriveAutoConnectPreference(auth.currentUser.uid, true);
@@ -221,7 +200,7 @@ export function getInMemoryDriveToken(): string | null {
 }
 
 export function isDriveTokenExpiringSoon(marginMs = REFRESH_MARGIN_MS): boolean {
-  if (!inMemoryDriveAccessToken) return true;
+  if (!inMemoryDriveAccessToken) return driveConnectionState !== 'needs_reconnect';
   if (!driveTokenExpiresAtMs) return false;
   return Date.now() >= driveTokenExpiresAtMs - marginMs;
 }
@@ -233,6 +212,9 @@ export function clearInMemoryDriveToken(options?: {
   clearDriveRefreshTimer();
   inMemoryDriveAccessToken = null;
   driveTokenExpiresAtMs = null;
+  if (options?.nextState === 'disconnected') {
+    lastSilentRefreshFailureAtMs = null;
+  }
   if (options?.disableAutoConnect && auth.currentUser?.uid) {
     writeDriveAutoConnectPreference(auth.currentUser.uid, false);
   }
@@ -405,93 +387,6 @@ export async function signInWithGoogleIdentity(): Promise<User> {
   }
 }
 
-function getWebOAuthClientId(): string {
-  return (
-    (import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID as string | undefined)?.trim() ||
-    firebaseConfig.oAuthClientId ||
-    ''
-  );
-}
-
-function loadGisScript(): Promise<boolean> {
-  if (typeof window === 'undefined') return Promise.resolve(false);
-  if (window.google?.accounts?.oauth2?.initTokenClient) return Promise.resolve(true);
-  if (gisScriptPromise) return gisScriptPromise;
-
-  gisScriptPromise = new Promise((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>(`script[src="${GIS_SCRIPT_URL}"]`);
-    if (existing) {
-      existing.addEventListener('load', () => resolve(Boolean(window.google?.accounts?.oauth2?.initTokenClient)), {
-        once: true,
-      });
-      existing.addEventListener('error', () => resolve(false), { once: true });
-      window.setTimeout(() => resolve(Boolean(window.google?.accounts?.oauth2?.initTokenClient)), GIS_TIMEOUT_MS);
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.src = GIS_SCRIPT_URL;
-    script.async = true;
-    script.defer = true;
-    const timer = window.setTimeout(() => resolve(false), GIS_TIMEOUT_MS);
-    script.onload = () => {
-      window.clearTimeout(timer);
-      resolve(Boolean(window.google?.accounts?.oauth2?.initTokenClient));
-    };
-    script.onerror = () => {
-      window.clearTimeout(timer);
-      gisScriptPromise = null;
-      resolve(false);
-    };
-    document.head.appendChild(script);
-  });
-
-  return gisScriptPromise;
-}
-
-async function trySilentWebDriveToken(): Promise<{ token: string; expiresIn?: number | string } | null> {
-  const clientId = getWebOAuthClientId();
-  const email = auth.currentUser?.email || '';
-  if (!clientId || !email) return null;
-
-  const loaded = await loadGisScript();
-  const initTokenClient = window.google?.accounts?.oauth2?.initTokenClient;
-  if (!loaded || !initTokenClient) return null;
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (value: { token: string; expiresIn?: number | string } | null) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      resolve(value);
-    };
-
-    const timer = window.setTimeout(() => finish(null), GIS_TIMEOUT_MS);
-
-    try {
-      const tokenClient = initTokenClient({
-        client_id: clientId,
-        scope: DRIVE_SCOPE,
-        hint: email,
-        callback: (response) => {
-          if (response?.access_token && !response.error) {
-            finish({ token: response.access_token, expiresIn: response.expires_in });
-          } else {
-            finish(null);
-          }
-        },
-        error_callback: () => {
-          finish(null);
-        },
-      });
-      tokenClient.requestAccessToken({ prompt: 'none', login_hint: email });
-    } catch {
-      finish(null);
-    }
-  });
-}
-
 async function trySilentNativeDriveToken(): Promise<string | null> {
   try {
     await ensureNativeSocialLogin();
@@ -544,6 +439,25 @@ export async function refreshGoogleDriveAccessSilently(options?: {
     return inMemoryDriveAccessToken;
   }
 
+  // On web, Google Identity Services tokenClient.requestAccessToken({ prompt: 'none' })
+  // still spawns browser popup windows. Transition quietly to needs_reconnect so a popup
+  // only ever opens when the user explicitly clicks Connect/Reconnect Google Drive.
+  if (!Capacitor.isNativePlatform()) {
+    clearDriveRefreshTimer();
+    inMemoryDriveAccessToken = null;
+    driveTokenExpiresAtMs = null;
+    lastSilentRefreshFailureAtMs = Date.now();
+    setDriveConnectionState('needs_reconnect');
+    return null;
+  }
+
+  if (!options?.force && isSilentDriveRefreshInCooldown()) {
+    if (driveConnectionState !== 'connected') {
+      setDriveConnectionState('needs_reconnect');
+    }
+    return null;
+  }
+
   if (inFlightDriveRefresh) {
     return inFlightDriveRefresh;
   }
@@ -555,20 +469,13 @@ export async function refreshGoogleDriveAccessSilently(options?: {
 
   inFlightDriveRefresh = (async () => {
     try {
-      if (Capacitor.isNativePlatform()) {
-        const token = await trySilentNativeDriveToken();
-        if (token) {
-          storeInMemoryDriveToken(token);
-          return token;
-        }
-      } else {
-        const res = await trySilentWebDriveToken();
-        if (res?.token) {
-          storeInMemoryDriveToken(res.token, res.expiresIn);
-          return res.token;
-        }
+      const token = await trySilentNativeDriveToken();
+      if (token) {
+        storeInMemoryDriveToken(token);
+        return token;
       }
 
+      lastSilentRefreshFailureAtMs = Date.now();
       if (!options?.keepConnectedOnFailure || !hadToken) {
         clearDriveRefreshTimer();
         inMemoryDriveAccessToken = null;
@@ -590,6 +497,7 @@ export async function refreshGoogleDriveAccessSilently(options?: {
  * Access token stays strictly in memory.
  */
 export async function connectGoogleDriveAccess(): Promise<string> {
+  lastSilentRefreshFailureAtMs = null;
   if (Capacitor.isNativePlatform()) {
     await ensureNativeSocialLogin();
     let res;
