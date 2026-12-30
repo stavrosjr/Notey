@@ -166,7 +166,6 @@ export function NotepadStream({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
   const [cleanupBusy, setCleanupBusy] = useState(false);
-  const [padBarExpanded, setPadBarExpanded] = useState(false);
   const [historyNoteId, setHistoryNoteId] = useState<string | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
 
@@ -193,7 +192,6 @@ export function NotepadStream({
     setMoreMenuOpen(false);
     setComposerLangMenuOpen(false);
     setRichEditorOpen(false);
-    setPadBarExpanded(false);
     setHistoryNoteId(null);
   }, [notepad.id, defaultLinkViewMode]);
 
@@ -752,119 +750,6 @@ export function NotepadStream({
         </div>
       </div>
 
-      {/* Collapsible Privacy & Revision Bar (collapsed by default) */}
-      {!notepad.isSystemHolding && !isLockedAndSealed && (
-        <div className="shrink-0 z-10 bg-[#FFFDF9]/70 dark:bg-[#1A1A1A]/90 border-b border-[#203151]/8 dark:border-white/8">
-          <div className="max-w-5xl mx-auto px-3 sm:px-6">
-            {padBarExpanded ? (
-              <div className="py-2 flex items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={notepad.privacyMode === 'locked'}
-                    onClick={() =>
-                      onChangePrivacyMode(
-                        notepad.privacyMode === 'locked' ? 'standard' : 'locked'
-                      )
-                    }
-                    className="h-8 pl-2.5 pr-1.5 rounded-lg bg-[#EFE9DC]/65 dark:bg-white/[0.04] border border-[#203151]/10 dark:border-white/10 inline-flex items-center gap-2 text-xs text-[#203151]/75 dark:text-[#F4F0E8]/75 hover:bg-[#EFE9DC] dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap"
-                  >
-                    <Lock className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                    <span>PIN lock</span>
-                    <span
-                      aria-hidden="true"
-                      className={`relative w-7 h-4 rounded-full transition-colors shrink-0 ${
-                        notepad.privacyMode === 'locked'
-                          ? 'bg-[#203151]/45 dark:bg-[#F4F0E8]/35'
-                          : 'bg-[#203151]/15 dark:bg-white/15'
-                      }`}
-                    >
-                      <span
-                        className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-[#FFFDF9]/95 dark:bg-[#F4F0E8]/80 shadow-sm transition-transform ${
-                          notepad.privacyMode === 'locked' ? 'translate-x-3' : 'translate-x-0'
-                        }`}
-                      />
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={notepad.privacyMode === 'hidden'}
-                    onClick={() =>
-                      onChangePrivacyMode(
-                        notepad.privacyMode === 'hidden' ? 'standard' : 'hidden'
-                      )
-                    }
-                    className="h-8 pl-2.5 pr-1.5 rounded-lg bg-[#EFE9DC]/65 dark:bg-white/[0.04] border border-[#203151]/10 dark:border-white/10 inline-flex items-center gap-2 text-xs text-[#203151]/75 dark:text-[#F4F0E8]/75 hover:bg-[#EFE9DC] dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap"
-                  >
-                    <EyeOff className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                    <span>Hidden</span>
-                    <span
-                      aria-hidden="true"
-                      className={`relative w-7 h-4 rounded-full transition-colors shrink-0 ${
-                        notepad.privacyMode === 'hidden'
-                          ? 'bg-[#203151]/45 dark:bg-[#F4F0E8]/35'
-                          : 'bg-[#203151]/15 dark:bg-white/15'
-                      }`}
-                    >
-                      <span
-                        className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-[#FFFDF9]/95 dark:bg-[#F4F0E8]/80 shadow-sm transition-transform ${
-                          notepad.privacyMode === 'hidden' ? 'translate-x-3' : 'translate-x-0'
-                        }`}
-                      />
-                    </span>
-                  </button>
-
-                  {notepad.keepRevisionHistory && (
-                    <span className="h-8 px-2.5 rounded-lg bg-[#EFE9DC]/45 dark:bg-white/[0.03] border border-[#203151]/8 dark:border-white/8 inline-flex items-center gap-1.5 text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 whitespace-nowrap">
-                      <History className="w-3.5 h-3.5 shrink-0" />
-                      <span>Revisions on send</span>
-                    </span>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setPadBarExpanded(false)}
-                  aria-expanded="true"
-                  aria-label="Collapse notepad controls"
-                  className="w-8 h-8 -mr-1 rounded-lg flex items-center justify-center text-[#203151]/55 dark:text-[#F4F0E8]/55 hover:bg-[#EFE9DC] dark:hover:bg-white/10 shrink-0 transition-colors"
-                >
-                  <ChevronUp className="w-4 h-4" />
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setPadBarExpanded(true)}
-                aria-expanded="false"
-                aria-label="Expand notepad controls"
-                className="w-full h-7 flex items-center justify-between gap-2 text-[11px] text-[#203151]/50 dark:text-[#F4F0E8]/50 hover:text-[#203151]/75 dark:hover:text-[#F4F0E8]/75 transition-colors"
-              >
-                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                  {notepad.keepRevisionHistory ? (
-                    <>
-                      <History className="w-3 h-3 shrink-0" />
-                      <span className="truncate">Revisions on send</span>
-                    </>
-                  ) : (
-                    <span>Privacy &amp; controls</span>
-                  )}
-                  {notepad.privacyMode !== 'standard' && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{notepad.privacyMode === 'locked' ? 'PIN lock on' : 'Hidden'}</span>
-                    </>
-                  )}
-                </span>
-                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* In-Notepad Search Bar */}
       {searchOpen && !isLockedAndSealed && (

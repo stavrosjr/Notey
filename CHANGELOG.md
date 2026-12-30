@@ -1,5 +1,6 @@
 # Changelog
 
+- **0.9.4**: Removed the redundant sub-bar with PIN lock and Hidden toggle switches underneath the header in favor of the header privacy mode dropdown menu.
 - **0.9.3**: Combined all unpinned notes from the same calendar day (links, text notes, and media/file attachments) into a single message card in Daily view, preserving synced attachments when copying a combined day to a Draft pad and fixing multi-link dead-flag updates.
 - **0.9.2**: Updated the combined Daily link view to keep link rows full-width and clickable without per-row buttons, moved the link count bar to the bottom of each combined card, and added batch card actions (Pin, Important, Copy all, Flag dead, To Standard/Draft, Move, and Delete with 6-second Undo) directly in the bottom bar.
 - **0.9.1**: Added per-note pinning to the top of unlocked streams and Important flag highlighting, a 6-second Undo snackbar for note moves and confirmed deletions, Draft ↔ Standard pad transfer actions (Move to Standard pad and Copy to Draft pad, including Holding Area), and manual JSON/Markdown local backup export in Settings.
