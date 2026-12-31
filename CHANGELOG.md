@@ -1,5 +1,6 @@
 # Changelog
 
+- **0.18.1**: Fixed Android soft keyboard double-padding that collapsed the note editor behind a dark gap above the keyboard by removing the duplicate window-insets listener in `MainActivity`, and safeguarded `RichNoteEditorModal` with status-bar clearance and a `120px` minimum editor body height on short viewports.
 - **0.18.0**: Added compact numeric note counts to both tile and list views in the mobile Notepads gallery and desktop sidebar using Firestore server-side aggregations (hidden when a notebook has 0 notes, and kept in sync across creates, link splits, moves, deletes, and undo actions).
 - **0.17.1**: Enabled editing sizing labels on placed dimension arrows even while grouped with shapes or groups (keeping the group selected on save, adding quick label-switcher buttons when a group contains multiple dimensions, auto-selecting existing text, showing `Save` while editing, and clearing edit state cleanly on cancel or `Esc`).
 - **0.17.0**: Added a floating sizing-arrow button directly beneath selected shapes and groups in the Drawing Pad with a Top/Bottom/Left/Right quick picker that live-previews a full-length double-headed dimension arrow, accepts custom sizing text, and groups the arrow automatically with the selection in a single undo step.

@@ -139,14 +139,14 @@ export function RichNoteEditorModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] sm:p-4 animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] pt-safe sm:p-4 animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'edit' ? 'Edit note' : 'New formatted note'}
       onClick={requestClose}
     >
       <div
-        className="w-full h-[94dvh] sm:h-[82dvh] sm:max-h-[calc(100dvh-2rem)] sm:max-w-5xl flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 shadow-2xl overflow-hidden animate-sheet-up"
+        className="w-full h-[94dvh] max-h-full sm:h-[82dvh] sm:max-h-[calc(100dvh-2rem)] sm:max-w-5xl flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 shadow-2xl overflow-y-auto animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -210,7 +210,7 @@ export function RichNoteEditorModal({
         </div>
 
         {/* Body: Tabbed on mobile, Split Write + Preview on desktop */}
-        <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-2 lg:divide-x divide-[#203151]/10 dark:divide-white/10">
+        <div className="flex-1 min-h-[120px] flex flex-col lg:grid lg:grid-cols-2 lg:divide-x divide-[#203151]/10 dark:divide-white/10">
           {/* Write Pane */}
           <div
             className={`flex-1 min-h-0 flex flex-col p-4 sm:p-5 ${

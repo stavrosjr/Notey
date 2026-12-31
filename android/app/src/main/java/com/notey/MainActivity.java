@@ -7,10 +7,7 @@ import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
 import androidx.activity.EdgeToEdge;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
-import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.Plugin;
@@ -30,16 +27,6 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         View content = findViewById(android.R.id.content);
         if (content != null) {
             applySystemBarAppearance(content, getResources().getConfiguration());
-            ViewCompat.setOnApplyWindowInsetsListener(content, (view, windowInsets) -> {
-                Insets insets = windowInsets.getInsets(
-                        WindowInsetsCompat.Type.systemBars()
-                                | WindowInsetsCompat.Type.displayCutout()
-                                | WindowInsetsCompat.Type.ime()
-                );
-                view.setPadding(insets.left, insets.top, insets.right, insets.bottom);
-                return WindowInsetsCompat.CONSUMED;
-            });
-            ViewCompat.requestApplyInsets(content);
         }
 
         handleIncomingShareIntent(getIntent());
