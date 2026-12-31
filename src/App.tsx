@@ -137,6 +137,7 @@ import {
   deleteNotepadAndNotes,
   ensureVaultBootstrap,
   fetchAllNotesInNotepad,
+  fetchNoteCountsForNotepads,
   fetchUnlockedNotesForSearchAndGallery,
   listDesignDrafts,
   listNotepads,
@@ -252,6 +253,9 @@ function NoteyShell() {
   const [galleryIncludePrivate, setGalleryIncludePrivate] = useState(false);
   const [galleryPrivateNotes, setGalleryPrivateNotes] = useState<NoteItem[]>([]);
   const [galleryPrivateLoading, setGalleryPrivateLoading] = useState(false);
+  const [noteCountsById, setNoteCountsById] = useState<Record<string, number>>({});
+  const fetchedCountIdsRef = useRef<Set<string>>(new Set());
+  const lastOnlineForCountsRef = useRef<boolean>(false);
 
   const [designDrafts, setDesignDrafts] = useState<DesignDraftMeta[]>([]);
   const [designsLoading, setDesignsLoading] = useState(false);
@@ -445,6 +449,33 @@ function NoteyShell() {
     [notepads, isPrivateRevealed]
   );
 
+  const visibleNotepadIdsKey = useMemo(
+    () =>
+      visibleNotepads
+        .map((p) => p.id)
+        .sort()
+        .join(','),
+    [visibleNotepads]
+  );
+
+  const adjustNoteCounts = useCallback((deltas: Record<string, number>) => {
+    const entries = Object.entries(deltas).filter(([, delta]) => delta !== 0);
+    if (entries.length === 0) return;
+    setNoteCountsById((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const [padId, delta] of entries) {
+        if (prev[padId] === undefined && delta < 0) continue;
+        const updated = Math.max(0, (prev[padId] ?? 0) + delta);
+        if (prev[padId] !== updated) {
+          next[padId] = updated;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
   const pinnedNotepads = useMemo(
     () => visibleNotepads.filter((p) => p.isPinned),
     [visibleNotepads]
@@ -586,6 +617,8 @@ function NoteyShell() {
         setUnlockedNotesCache([]);
         setGalleryIncludePrivate(false);
         setGalleryPrivateNotes([]);
+        setNoteCountsById({});
+        fetchedCountIdsRef.current.clear();
         setDesignDrafts([]);
         setDesignPadOpen(false);
         setActiveDesignPayload(null);
@@ -890,13 +923,18 @@ function NoteyShell() {
         }
 
         const nextNotes: NoteItem[] = [];
+        let splitDelta = 0;
         for (const n of loadedNotes) {
           const rep = replacementsByOldId.get(n.id);
           if (rep) {
             nextNotes.push(...rep);
+            splitDelta += rep.length - 1;
           } else {
             nextNotes.push(n);
           }
+        }
+        if (splitDelta !== 0) {
+          adjustNoteCounts({ [padId]: splitDelta });
         }
         if (totalLinksSplit > 0) {
           showToast(`Split ${totalLinksSplit} links into individual messages`);
@@ -977,7 +1015,48 @@ function NoteyShell() {
     return () => {
       cancelled = true;
     };
-  }, [user, refreshQueuedCount, showToast]);
+  }, [user, refreshQueuedCount, showToast, adjustNoteCounts]);
+
+  // Fetch server-side note counts for visible notepads (re-runs for newly revealed pads or reconnect)
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid || !visibleNotepadIdsKey) return;
+
+    const cameBackOnline = isOnline && !lastOnlineForCountsRef.current;
+    lastOnlineForCountsRef.current = isOnline;
+    if (!isOnline) return;
+
+    const visibleIds = visibleNotepadIdsKey.split(',').filter(Boolean);
+    const idsToFetch = cameBackOnline
+      ? visibleIds
+      : visibleIds.filter((id) => !fetchedCountIdsRef.current.has(id));
+    if (idsToFetch.length === 0) return;
+
+    let cancelled = false;
+    void fetchNoteCountsForNotepads(uid, idsToFetch).then((fetched) => {
+      if (cancelled) return;
+      const fetchedIds = Object.keys(fetched);
+      if (fetchedIds.length === 0) return;
+      for (const id of fetchedIds) {
+        fetchedCountIdsRef.current.add(id);
+      }
+      setNoteCountsById((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [id, count] of Object.entries(fetched)) {
+          if (prev[id] !== count) {
+            next[id] = count;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, isOnline, visibleNotepadIdsKey]);
 
   // Load notes for active notepad when switching notepads or unlocking
   const loadActiveNotes = useCallback(
@@ -1051,16 +1130,21 @@ function NoteyShell() {
               }
 
               const nextNotes: NoteItem[] = [];
+              let splitDelta = 0;
               for (const n of currentNotes) {
                 const rep = replacementsByOldId.get(n.id);
                 if (rep) {
                   nextNotes.push(...rep);
+                  splitDelta += rep.length - 1;
                 } else {
                   nextNotes.push(n);
                 }
               }
               currentNotes = nextNotes;
               setNotes(nextNotes);
+              if (splitDelta !== 0) {
+                adjustNoteCounts({ [pad.id]: splitDelta });
+              }
               if (totalLinksSplit > 0) {
                 showToast(`Split ${totalLinksSplit} links into individual messages`);
               }
@@ -1071,13 +1155,21 @@ function NoteyShell() {
             }
           }
         }
+
+        if (!res.hasMore) {
+          fetchedCountIdsRef.current.add(pad.id);
+          const exactCount = currentNotes.length;
+          setNoteCountsById((prev) =>
+            prev[pad.id] === exactCount ? prev : { ...prev, [pad.id]: exactCount }
+          );
+        }
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not load notes.');
       } finally {
         setNotesLoading(false);
       }
     },
-    [isNotepadUnlocked, autoSplitLinks, showToast]
+    [isNotepadUnlocked, autoSplitLinks, adjustNoteCounts, showToast]
   );
 
   useEffect(() => {
@@ -1287,6 +1379,7 @@ function NoteyShell() {
           }
 
           const createdItems = await createNotesBatch(user.uid, batchInputs);
+          adjustNoteCounts({ [targetNotepadId]: createdItems.length });
           if (activeNotepadId === targetNotepadId) {
             setNotes((prev) => [...prev, ...createdItems]);
           }
@@ -1403,6 +1496,7 @@ function NoteyShell() {
         source,
       });
 
+      adjustNoteCounts({ [targetNotepadId]: 1 });
       if (activeNotepadId === targetNotepadId) {
         setNotes((prev) => [...prev, created]);
       }
@@ -1430,6 +1524,7 @@ function NoteyShell() {
       notes,
       autoSplitLinks,
       unlockedStandardPadIds,
+      adjustNoteCounts,
       refreshQueuedCount,
       showToast,
     ]
@@ -1466,6 +1561,15 @@ function NoteyShell() {
       try {
         await deleteNotesBatch(user.uid, noteIds);
         const removedSet = new Set(noteIds);
+        const countDeltas: Record<string, number> = {};
+        const countedIds = new Set<string>();
+        for (const n of [...notes, ...unlockedNotesCache]) {
+          if (removedSet.has(n.id) && !countedIds.has(n.id)) {
+            countedIds.add(n.id);
+            countDeltas[n.notepadId] = (countDeltas[n.notepadId] || 0) - 1;
+          }
+        }
+        adjustNoteCounts(countDeltas);
         setNotes((prev) => prev.filter((n) => !removedSet.has(n.id)));
         setUnlockedNotesCache((prev) => prev.filter((n) => !removedSet.has(n.id)));
         if (viewerTarget && removedSet.has(viewerTarget.note.id)) {
@@ -1482,7 +1586,7 @@ function NoteyShell() {
         showToast(err instanceof Error ? err.message : 'Cleanup failed.');
       }
     },
-    [user, viewerTarget, showToast]
+    [user, notes, unlockedNotesCache, viewerTarget, adjustNoteCounts, showToast]
   );
 
   // Listen for live warm-resume native Android share events
@@ -1941,6 +2045,8 @@ function NoteyShell() {
           ...data,
           sortOrder: maxOrder + 1,
         });
+        fetchedCountIdsRef.current.add(created.id);
+        setNoteCountsById((prev) => ({ ...prev, [created.id]: 0 }));
         setActiveNotepadId(created.id);
         setActiveTab('notepads');
         setMobileShowStream(true);
@@ -2291,12 +2397,19 @@ function NoteyShell() {
             ? [...restoredList, ...without].sort((a, b) => b.createdAt - a.createdAt)
             : without;
         });
+        const moveUndoDeltas: Record<string, number> = {
+          [targetNotepadId]: -movedNotes.length,
+          [previousNotepadId]: (previousNotepadId === targetNotepadId ? -movedNotes.length : 0) + movedNotes.length,
+        };
+        if (previousNotepadId !== targetNotepadId) {
+          adjustNoteCounts(moveUndoDeltas);
+        }
         showToast('Move undone');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not undo move.');
       }
     },
-    [user, notepadsById, isPrivateRevealed, showToast]
+    [user, notepadsById, isPrivateRevealed, adjustNoteCounts, showToast]
   );
 
   const handleMoveNote = async (targetNotepadId: string) => {
@@ -2325,6 +2438,7 @@ function NoteyShell() {
             dateKey: toLocalDateKey(Date.now()),
             source: 'composer',
           });
+          adjustNoteCounts({ [targetNotepadId]: 1 });
           if (activeNotepadId === targetNotepadId) {
             setNotes((prev) => [...prev, created]);
           }
@@ -2373,6 +2487,7 @@ function NoteyShell() {
           dateKey: toLocalDateKey(Date.now()),
           source: 'composer',
         });
+        adjustNoteCounts({ [targetNotepadId]: 1 });
         if (activeNotepadId === targetNotepadId) {
           setNotes((prev) => [...prev, created]);
         }
@@ -2399,6 +2514,13 @@ function NoteyShell() {
       } else {
         await moveNotesBatch(user.uid, movedIds, targetNotepadId);
       }
+      const moveDeltas: Record<string, number> = {};
+      for (const n of sourceNotes) {
+        if (n.notepadId === targetNotepadId) continue;
+        moveDeltas[n.notepadId] = (moveDeltas[n.notepadId] || 0) - 1;
+        moveDeltas[targetNotepadId] = (moveDeltas[targetNotepadId] || 0) + 1;
+      }
+      adjustNoteCounts(moveDeltas);
       const movedUpdated = sourceNotes.map((n) => ({ ...n, notepadId: targetNotepadId }));
       setNotes((prev) => prev.filter((n) => !movedIdSet.has(n.id)));
       setUnlockedNotesCache((prev) =>
@@ -2498,6 +2620,13 @@ function NoteyShell() {
         const targetIdSet = new Set(targets.map((n) => n.id));
         const token = targets.map((n) => n.id).join(',');
         flushPendingNoteDelete();
+        const deleteDeltas: Record<string, number> = {};
+        const restoreDeltas: Record<string, number> = {};
+        for (const n of targets) {
+          deleteDeltas[n.notepadId] = (deleteDeltas[n.notepadId] || 0) - 1;
+          restoreDeltas[n.notepadId] = (restoreDeltas[n.notepadId] || 0) + 1;
+        }
+        adjustNoteCounts(deleteDeltas);
         setNotes((prev) => prev.filter((n) => !targetIdSet.has(n.id)));
         setUnlockedNotesCache((prev) => prev.filter((n) => !targetIdSet.has(n.id)));
         setGalleryPrivateNotes((prev) => prev.filter((n) => !targetIdSet.has(n.id)));
@@ -2526,6 +2655,7 @@ function NoteyShell() {
               window.clearTimeout(pending.timerId);
               pendingDeleteRef.current = null;
               restoreNotesToLocalState(pending.notes);
+              adjustNoteCounts(restoreDeltas);
               showToast('Delete undone');
             },
           }
@@ -2580,6 +2710,13 @@ function NoteyShell() {
         );
         const refreshed = await listNotepads(user.uid);
         setNotepads(refreshed);
+        fetchedCountIdsRef.current.delete(pad.id);
+        setNoteCountsById((prev) => {
+          if (!(pad.id in prev)) return prev;
+          const next = { ...prev };
+          delete next[pad.id];
+          return next;
+        });
         setActiveNotepadId(HOLDING_AREA_ID);
         setActiveTab('holding');
         await refreshQueuedCount(user.uid);
@@ -3282,6 +3419,8 @@ function NoteyShell() {
                 {section.items.map((pad) => {
                   const isSelected =
                     activeTab === 'notepads' && activeNotepadId === pad.id;
+                  const rawCount = noteCountsById[pad.id];
+                  const padCount = typeof rawCount === 'number' && rawCount > 0 ? rawCount : null;
 
                   if (padsViewMode === 'tile') {
                     return (
@@ -3325,7 +3464,17 @@ function NoteyShell() {
                             <Pin className={`w-3.5 h-3.5 ${pad.isPinned ? 'fill-current' : ''}`} />
                           </button>
                         </div>
-                        <span className="text-xs font-semibold truncate">{pad.name}</span>
+                        <div className="flex items-baseline justify-between gap-1.5 min-w-0">
+                          <span className="text-xs font-semibold truncate">{pad.name}</span>
+                          {padCount !== null && (
+                            <span
+                              aria-label={`${padCount} ${padCount === 1 ? 'note' : 'notes'}`}
+                              className="text-[11px] text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums shrink-0"
+                            >
+                              {padCount}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     );
                   }
@@ -3355,6 +3504,14 @@ function NoteyShell() {
                         {renderPadGlyph(pad)}
                       </span>
                       <span className="text-sm truncate flex-1">{pad.name}</span>
+                      {padCount !== null && (
+                        <span
+                          aria-label={`${padCount} ${padCount === 1 ? 'note' : 'notes'}`}
+                          className="text-xs text-[#203151]/50 dark:text-[#F4F0E8]/50 tabular-nums shrink-0"
+                        >
+                          {padCount}
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -3703,6 +3860,8 @@ function NoteyShell() {
                           : pad.privacyMode === 'locked'
                             ? 'Locked'
                             : null;
+                      const rawCount = noteCountsById[pad.id];
+                      const padCount = typeof rawCount === 'number' && rawCount > 0 ? rawCount : null;
 
                       if (padsViewMode === 'tile') {
                         return (
@@ -3743,7 +3902,17 @@ function NoteyShell() {
                               </button>
                             </div>
                             <div className="min-w-0 mt-auto">
-                              <div className="text-[15px] font-semibold truncate">{pad.name}</div>
+                              <div className="flex items-baseline justify-between gap-2 min-w-0">
+                                <div className="text-[15px] font-semibold truncate">{pad.name}</div>
+                                {padCount !== null && (
+                                  <span
+                                    aria-label={`${padCount} ${padCount === 1 ? 'note' : 'notes'}`}
+                                    className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums shrink-0"
+                                  >
+                                    {padCount}
+                                  </span>
+                                )}
+                              </div>
                               {privacyLabel && (
                                 <div className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 mt-0.5">
                                   {privacyLabel}
@@ -3782,6 +3951,14 @@ function NoteyShell() {
                               </div>
                             )}
                           </div>
+                          {padCount !== null && (
+                            <span
+                              aria-label={`${padCount} ${padCount === 1 ? 'note' : 'notes'}`}
+                              className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums shrink-0"
+                            >
+                              {padCount}
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={(e) => {

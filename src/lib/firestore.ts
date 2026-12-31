@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   documentId,
+  getCountFromServer,
   getDoc,
   getDocFromCache,
   getDocs,
@@ -558,6 +559,43 @@ export async function fetchAllNotesInNotepad(uid: string, notepadId: string): Pr
     hasMore = res.hasMore;
   }
   return collected;
+}
+
+export async function countNotesForNotepad(uid: string, notepadId: string): Promise<number> {
+  const path = `users/${uid}/privateNotes`;
+  const q = query(
+    collection(db, path),
+    where('ownerUid', '==', uid),
+    where('notepadId', '==', notepadId)
+  );
+  const snap = await getCountFromServer(q);
+  return snap.data().count;
+}
+
+export async function fetchNoteCountsForNotepads(
+  uid: string,
+  notepadIds: string[],
+  concurrency = 6
+): Promise<Record<string, number>> {
+  const uniqueIds = Array.from(new Set(notepadIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return {};
+
+  const counts: Record<string, number> = {};
+  for (let i = 0; i < uniqueIds.length; i += concurrency) {
+    const chunk = uniqueIds.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(
+      chunk.map(async (notepadId) => ({
+        notepadId,
+        count: await countNotesForNotepad(uid, notepadId),
+      }))
+    );
+    for (const item of settled) {
+      if (item.status === 'fulfilled') {
+        counts[item.value.notepadId] = item.value.count;
+      }
+    }
+  }
+  return counts;
 }
 
 export async function fetchUnlockedNotesForSearchAndGallery(
