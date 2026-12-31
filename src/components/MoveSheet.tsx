@@ -1,4 +1,5 @@
 import { EyeOff, History, Inbox, Lock, Plus, X } from 'lucide-react';
+import { getNotepadThemeStyle } from '../lib/notepadColors';
 import type { Notepad } from '../types/notey';
 
 export type PadPickerMode = 'move' | 'move_to_standard' | 'copy_to_draft' | 'publish_design';
@@ -150,13 +151,11 @@ export function MoveSheet({
                     key={pad.id}
                     type="button"
                     disabled={busy}
+                    style={getNotepadThemeStyle(pad.color, pad.isSystemHolding)}
                     onClick={() => onMove(pad.id)}
-                    className="w-full min-h-[54px] px-3 py-2 flex items-center gap-3 rounded-xl hover:bg-[#EFE9DC]/65 dark:hover:bg-white/5 text-left transition-colors"
+                    className="pad-themed w-full min-h-[54px] px-3 py-2 flex items-center gap-3 rounded-xl hover:bg-[var(--pad-card-hover-bg)] text-left transition-colors"
                   >
-                    <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white"
-                      style={{ backgroundColor: pad.color }}
-                    >
+                    <span className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]">
                       {pad.isSystemHolding ? (
                         <Inbox className="w-4 h-4" />
                       ) : pad.keepRevisionHistory ? (
@@ -192,13 +191,11 @@ export function MoveSheet({
                     key={pad.id}
                     type="button"
                     disabled={busy}
+                    style={getNotepadThemeStyle(pad.color, pad.isSystemHolding)}
                     onClick={() => onMove(pad.id)}
-                    className="w-full min-h-[54px] px-3 py-2 flex items-center gap-3 rounded-xl hover:bg-[#EFE9DC]/65 dark:hover:bg-white/5 text-left transition-colors"
+                    className="pad-themed w-full min-h-[54px] px-3 py-2 flex items-center gap-3 rounded-xl hover:bg-[var(--pad-card-hover-bg)] text-left transition-colors"
                   >
-                    <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white"
-                      style={{ backgroundColor: pad.color }}
-                    >
+                    <span className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]">
                       <Lock className="w-4 h-4" />
                     </span>
                     <span className="font-medium text-sm truncate">{pad.name}</span>
@@ -219,13 +216,11 @@ export function MoveSheet({
                     key={pad.id}
                     type="button"
                     disabled={busy}
+                    style={getNotepadThemeStyle(pad.color, pad.isSystemHolding)}
                     onClick={() => onMove(pad.id)}
-                    className="w-full min-h-[54px] px-3 py-2 flex items-center gap-3 rounded-xl hover:bg-[#EFE9DC]/65 dark:hover:bg-white/5 text-left transition-colors"
+                    className="pad-themed w-full min-h-[54px] px-3 py-2 flex items-center gap-3 rounded-xl hover:bg-[var(--pad-card-hover-bg)] text-left transition-colors"
                   >
-                    <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white"
-                      style={{ backgroundColor: pad.color }}
-                    >
+                    <span className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]">
                       <EyeOff className="w-4 h-4" />
                     </span>
                     <span className="font-medium text-sm truncate">{pad.name}</span>

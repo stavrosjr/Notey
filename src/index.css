@@ -212,4 +212,76 @@
   display: none;
 }
 
+/* Default neutral notepad theme tokens (Holding Area & fallback outside .pad-themed) */
+:root {
+  --pad-canvas-bg: #f7f3eb;
+  --pad-header-bg: rgba(255, 253, 249, 0.85);
+  --pad-composer-bg: #fffdf9;
+  --pad-input-bg: #f7f3eb;
+  --pad-control-bg: #efe9dc;
+  --pad-card-bg: #fffdf9;
+  --pad-card-hover-bg: rgba(239, 233, 220, 0.55);
+  --pad-card-active-bg: #efe9dc;
+  --pad-pill-bg: rgba(32, 49, 81, 0.08);
+  --pad-border: rgba(32, 49, 81, 0.1);
+  --pad-border-strong: rgba(32, 49, 81, 0.24);
+  --pad-accent-line: rgba(32, 49, 81, 0.12);
+  --pad-accent-text: #203151;
+  --pad-accent-btn: #203151;
+  --pad-accent-btn-fg: #fffdf9;
+}
 
+.dark {
+  --pad-canvas-bg: #121212;
+  --pad-header-bg: rgba(30, 30, 30, 0.85);
+  --pad-composer-bg: #1e1e1e;
+  --pad-input-bg: #121212;
+  --pad-control-bg: #2a2a2a;
+  --pad-card-bg: #1e1e1e;
+  --pad-card-hover-bg: #2a2a2a;
+  --pad-card-active-bg: #2a2a2a;
+  --pad-pill-bg: rgba(255, 203, 21, 0.14);
+  --pad-border: rgba(255, 255, 255, 0.1);
+  --pad-border-strong: rgba(255, 203, 21, 0.4);
+  --pad-accent-line: rgba(255, 255, 255, 0.12);
+  --pad-accent-text: #ffcb15;
+  --pad-accent-btn: #ffcb15;
+  --pad-accent-btn-fg: #121212;
+}
+
+/* Per-notepad adaptive colour scopes injected via getNotepadThemeStyle() */
+.pad-themed {
+  --pad-canvas-bg: var(--pad-l-canvas-bg);
+  --pad-header-bg: var(--pad-l-header-bg);
+  --pad-composer-bg: var(--pad-l-composer-bg);
+  --pad-input-bg: var(--pad-l-input-bg);
+  --pad-control-bg: var(--pad-l-control-bg);
+  --pad-card-bg: var(--pad-l-card-bg);
+  --pad-card-hover-bg: var(--pad-l-card-hover-bg);
+  --pad-card-active-bg: var(--pad-l-card-active-bg);
+  --pad-pill-bg: var(--pad-l-pill-bg);
+  --pad-border: var(--pad-l-border);
+  --pad-border-strong: var(--pad-l-border-strong);
+  --pad-accent-line: var(--pad-l-accent-line);
+  --pad-accent-text: var(--pad-l-accent-text);
+  --pad-accent-btn: var(--pad-l-accent-btn);
+  --pad-accent-btn-fg: var(--pad-l-accent-btn-fg);
+}
+
+.dark .pad-themed {
+  --pad-canvas-bg: var(--pad-d-canvas-bg);
+  --pad-header-bg: var(--pad-d-header-bg);
+  --pad-composer-bg: var(--pad-d-composer-bg);
+  --pad-input-bg: var(--pad-d-input-bg);
+  --pad-control-bg: var(--pad-d-control-bg);
+  --pad-card-bg: var(--pad-d-card-bg);
+  --pad-card-hover-bg: var(--pad-d-card-hover-bg);
+  --pad-card-active-bg: var(--pad-d-card-active-bg);
+  --pad-pill-bg: var(--pad-d-pill-bg);
+  --pad-border: var(--pad-d-border);
+  --pad-border-strong: var(--pad-d-border-strong);
+  --pad-accent-line: var(--pad-d-accent-line);
+  --pad-accent-text: var(--pad-d-accent-text);
+  --pad-accent-btn: var(--pad-d-accent-btn);
+  --pad-accent-btn-fg: var(--pad-d-accent-btn-fg);
+}

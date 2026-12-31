@@ -146,15 +146,15 @@ export function MarkdownToolbar({
           title="Code block"
           className={`${btnSize} px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
             langMenuOpen
-              ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#121212]'
-              : 'bg-[#EFE9DC] dark:bg-[#2A2A2A] text-[#203151] dark:text-[#F4F0E8] hover:bg-[#E4DCCB] dark:hover:bg-[#363636]'
+              ? 'bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]'
+              : 'bg-[var(--pad-control-bg)] text-[#203151] dark:text-[#F4F0E8] hover:bg-[var(--pad-pill-bg)]'
           }`}
         >
           <FileCode2 className="w-4 h-4 shrink-0" />
           <span>Code</span>
         </button>
 
-        <div className="w-px h-5 bg-[#203151]/12 dark:bg-white/12 mx-1 shrink-0" />
+        <div className="w-px h-5 bg-[var(--pad-border)] mx-1 shrink-0" />
 
         {TOOLBAR_ITEMS.map(({ action, label, Icon }) => (
           <button
@@ -163,7 +163,7 @@ export function MarkdownToolbar({
             onClick={() => onFormat(action)}
             aria-label={label}
             title={label}
-            className={`${btnSize} rounded-lg flex items-center justify-center shrink-0 text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-[#2A2A2A] hover:text-[#203151] dark:hover:text-[#F4F0E8] transition-colors cursor-pointer`}
+            className={`${btnSize} rounded-lg flex items-center justify-center shrink-0 text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[var(--pad-pill-bg)] hover:text-[#203151] dark:hover:text-[#F4F0E8] transition-colors cursor-pointer`}
           >
             <Icon className="w-4 h-4" />
           </button>
@@ -176,7 +176,7 @@ export function MarkdownToolbar({
           onClick={onOpenFullEditor}
           aria-label="Open full editor"
           title="Full editor"
-          className={`${btnSize} px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-[#2A2A2A] transition-colors cursor-pointer`}
+          className={`${btnSize} px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[var(--pad-pill-bg)] transition-colors cursor-pointer`}
         >
           <Maximize2 className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden sm:inline">Editor</span>
@@ -204,7 +204,7 @@ export function MarkdownToolbar({
                   onToggleLangMenu(false);
                   onFormat('codeBlock', opt.id);
                 }}
-                className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium text-[#203151] dark:text-[#F4F0E8] hover:bg-[#EFE9DC] dark:hover:bg-[#2A2A2A] transition-colors cursor-pointer"
+                className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium text-[#203151] dark:text-[#F4F0E8] hover:bg-[var(--pad-pill-bg)] transition-colors cursor-pointer"
               >
                 {opt.label}
               </button>

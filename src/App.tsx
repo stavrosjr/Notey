@@ -95,6 +95,7 @@ import {
   subscribeNativeShareReceived,
 } from './lib/shareIntent';
 import { derivePinHash, verifyPin } from './lib/crypto';
+import { getNotepadThemeStyle } from './lib/notepadColors';
 import {
   clearDrivePreviewCache,
   deleteDriveFile,
@@ -3422,12 +3423,15 @@ function NoteyShell() {
                   const rawCount = noteCountsById[pad.id];
                   const padCount = typeof rawCount === 'number' && rawCount > 0 ? rawCount : null;
 
+                  const padThemeStyle = getNotepadThemeStyle(pad.color, pad.isSystemHolding);
+
                   if (padsViewMode === 'tile') {
                     return (
                       <div
                         key={pad.id}
                         role="button"
                         tabIndex={0}
+                        style={padThemeStyle}
                         onClick={() => selectNotepad(pad)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
@@ -3435,17 +3439,18 @@ function NoteyShell() {
                             selectNotepad(pad);
                           }
                         }}
-                        className={`group relative rounded-xl p-2.5 flex flex-col gap-2 cursor-pointer transition-colors border ${
+                        className={`pad-themed group relative overflow-hidden rounded-xl p-2.5 pt-3 flex flex-col gap-2 cursor-pointer transition-colors border ${
                           isSelected
-                            ? 'bg-[#EFE9DC] dark:bg-[#2A2A2A] border-[#203151]/20 dark:border-[#FFCB15]/40'
-                            : 'bg-[#F7F3EB]/70 dark:bg-[#121212]/50 border-[#203151]/10 dark:border-white/10 hover:bg-[#EFE9DC]/60 dark:hover:bg-white/8'
+                            ? 'bg-[var(--pad-card-active-bg)] border-[var(--pad-border-strong)]'
+                            : 'bg-[var(--pad-card-bg)] border-[var(--pad-border)] hover:bg-[var(--pad-card-hover-bg)] hover:border-[var(--pad-border-strong)]'
                         }`}
                       >
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-x-0 top-0 h-[3px] bg-[var(--pad-accent-line)]"
+                        />
                         <div className="flex items-start justify-between gap-1">
-                          <span
-                            className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white"
-                            style={{ backgroundColor: pad.color }}
-                          >
+                          <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]">
                             {renderPadGlyph(pad)}
                           </span>
                           <button
@@ -3457,8 +3462,8 @@ function NoteyShell() {
                             aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
                             className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
                               pad.isPinned
-                                ? 'text-[#203151] dark:text-[#FFCB15] bg-[#203151]/8 dark:bg-[#FFCB15]/15'
-                                : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[#203151]/10 dark:hover:bg-white/10'
+                                ? 'text-[var(--pad-accent-text)] bg-[var(--pad-pill-bg)]'
+                                : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--pad-pill-bg)]'
                             }`}
                           >
                             <Pin className={`w-3.5 h-3.5 ${pad.isPinned ? 'fill-current' : ''}`} />
@@ -3484,6 +3489,7 @@ function NoteyShell() {
                       key={pad.id}
                       role="button"
                       tabIndex={0}
+                      style={padThemeStyle}
                       onClick={() => selectNotepad(pad)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
@@ -3491,16 +3497,13 @@ function NoteyShell() {
                           selectNotepad(pad);
                         }
                       }}
-                      className={`group w-full min-h-[44px] pl-2 pr-1.5 rounded-xl flex items-center gap-2.5 text-left cursor-pointer transition-colors ${
+                      className={`pad-themed group w-full min-h-[44px] pl-2 pr-1.5 rounded-xl border flex items-center gap-2.5 text-left cursor-pointer transition-colors ${
                         isSelected
-                          ? 'bg-[#EFE9DC] dark:bg-[#2A2A2A] font-semibold'
-                          : 'hover:bg-[#EFE9DC]/55 dark:hover:bg-white/6'
+                          ? 'bg-[var(--pad-card-active-bg)] border-[var(--pad-border-strong)] font-semibold'
+                          : 'bg-[var(--pad-card-bg)] border-[var(--pad-border)] hover:bg-[var(--pad-card-hover-bg)] hover:border-[var(--pad-border-strong)]'
                       }`}
                     >
-                      <span
-                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white"
-                        style={{ backgroundColor: pad.color }}
-                      >
+                      <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]">
                         {renderPadGlyph(pad)}
                       </span>
                       <span className="text-sm truncate flex-1">{pad.name}</span>
@@ -3521,8 +3524,8 @@ function NoteyShell() {
                         aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
                         className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                           pad.isPinned
-                            ? 'text-[#203151] dark:text-[#FFCB15]'
-                            : 'text-[#203151]/30 dark:text-[#F4F0E8]/30 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[#203151]/10 dark:hover:bg-white/10'
+                            ? 'text-[var(--pad-accent-text)]'
+                            : 'text-[#203151]/30 dark:text-[#F4F0E8]/30 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--pad-pill-bg)]'
                         }`}
                       >
                         <Pin className={`w-3.5 h-3.5 ${pad.isPinned ? 'fill-current' : ''}`} />
@@ -3863,12 +3866,15 @@ function NoteyShell() {
                       const rawCount = noteCountsById[pad.id];
                       const padCount = typeof rawCount === 'number' && rawCount > 0 ? rawCount : null;
 
+                      const padThemeStyle = getNotepadThemeStyle(pad.color, pad.isSystemHolding);
+
                       if (padsViewMode === 'tile') {
                         return (
                           <div
                             key={pad.id}
                             role="button"
                             tabIndex={0}
+                            style={padThemeStyle}
                             onClick={() => selectNotepad(pad)}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
@@ -3876,13 +3882,14 @@ function NoteyShell() {
                                 selectNotepad(pad);
                               }
                             }}
-                            className="rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 hover:bg-[#EFE9DC]/45 dark:hover:bg-[#2A2A2A] p-4 flex flex-col gap-3 min-h-[112px] cursor-pointer transition-colors"
+                            className="pad-themed relative overflow-hidden rounded-2xl bg-[var(--pad-card-bg)] border border-[var(--pad-border)] hover:bg-[var(--pad-card-hover-bg)] hover:border-[var(--pad-border-strong)] p-4 pt-[19px] flex flex-col gap-3 min-h-[112px] cursor-pointer transition-colors"
                           >
+                            <span
+                              aria-hidden="true"
+                              className="absolute inset-x-0 top-0 h-[3px] bg-[var(--pad-accent-line)]"
+                            />
                             <div className="flex items-start justify-between gap-2">
-                              <span
-                                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white"
-                                style={{ backgroundColor: pad.color }}
-                              >
+                              <span className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]">
                                 {renderPadGlyph(pad)}
                               </span>
                               <button
@@ -3894,8 +3901,8 @@ function NoteyShell() {
                                 aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
                                 className={`w-9 h-9 -mr-1.5 -mt-1.5 rounded-xl flex items-center justify-center transition-colors ${
                                   pad.isPinned
-                                    ? 'text-[#203151] dark:text-[#FFCB15] bg-[#203151]/8 dark:bg-[#FFCB15]/14'
-                                    : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                                    ? 'text-[var(--pad-accent-text)] bg-[var(--pad-pill-bg)]'
+                                    : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 hover:bg-[var(--pad-pill-bg)]'
                                 }`}
                               >
                                 <Pin className={`w-4 h-4 ${pad.isPinned ? 'fill-current' : ''}`} />
@@ -3928,6 +3935,7 @@ function NoteyShell() {
                           key={pad.id}
                           role="button"
                           tabIndex={0}
+                          style={padThemeStyle}
                           onClick={() => selectNotepad(pad)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
@@ -3935,12 +3943,9 @@ function NoteyShell() {
                               selectNotepad(pad);
                             }
                           }}
-                          className="w-full min-h-[60px] pl-4 pr-2 rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 hover:bg-[#EFE9DC]/45 dark:hover:bg-[#2A2A2A] flex items-center gap-3 text-left cursor-pointer transition-colors"
+                          className="pad-themed w-full min-h-[60px] pl-4 pr-2 rounded-2xl bg-[var(--pad-card-bg)] border border-[var(--pad-border)] hover:bg-[var(--pad-card-hover-bg)] hover:border-[var(--pad-border-strong)] flex items-center gap-3 text-left cursor-pointer transition-colors"
                         >
-                          <span
-                            className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white"
-                            style={{ backgroundColor: pad.color }}
-                          >
+                          <span className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]">
                             {renderPadGlyph(pad)}
                           </span>
                           <div className="min-w-0 flex-1">
@@ -3968,8 +3973,8 @@ function NoteyShell() {
                             aria-label={pad.isPinned ? `Unpin ${pad.name}` : `Pin ${pad.name}`}
                             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                               pad.isPinned
-                                ? 'text-[#203151] dark:text-[#FFCB15] bg-[#203151]/8 dark:bg-[#FFCB15]/14'
-                                : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                                ? 'text-[var(--pad-accent-text)] bg-[var(--pad-pill-bg)]'
+                                : 'text-[#203151]/35 dark:text-[#F4F0E8]/35 hover:bg-[var(--pad-pill-bg)]'
                             }`}
                           >
                             <Pin className={`w-4 h-4 ${pad.isPinned ? 'fill-current' : ''}`} />

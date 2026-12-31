@@ -41,6 +41,7 @@ import {
   isCursorInsideCodeFence,
   type MarkdownAction,
 } from '../lib/markdown';
+import { getNotepadThemeStyle } from '../lib/notepadColors';
 import type { NoteAttachment, Notepad, NoteItem, NoteRevision, PrivacyMode } from '../types/notey';
 import { AttachmentCard } from './AttachmentCard';
 import type { CleanupMode } from './LinkCleanupModal';
@@ -491,10 +492,17 @@ export function NotepadStream({
   const activePrivacyOption =
     PRIVACY_MODE_OPTIONS.find((opt) => opt.id === notepad.privacyMode) || PRIVACY_MODE_OPTIONS[0];
   const ActivePrivacyIcon = activePrivacyOption.Icon;
+  const padThemeStyle = useMemo(
+    () => getNotepadThemeStyle(notepad.color, notepad.isSystemHolding),
+    [notepad.color, notepad.isSystemHolding]
+  );
 
   return (
     <div
-      className="flex flex-col h-full bg-[#F7F3EB] dark:bg-[#121212] relative"
+      style={padThemeStyle}
+      className={`${
+        notepad.isSystemHolding ? '' : 'pad-themed '
+      }flex flex-col h-full bg-[var(--pad-canvas-bg)] relative transition-colors duration-150`}
       onDragOver={(e) => {
         if (isLockedAndSealed) return;
         e.preventDefault();
@@ -509,7 +517,13 @@ export function NotepadStream({
       }}
     >
       {/* Contextual Sub-view Toolbar */}
-      <div className="shrink-0 z-20 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
+      <div
+        className={`shrink-0 z-20 bg-[var(--pad-header-bg)] backdrop-blur-md transition-colors duration-150 ${
+          notepad.isSystemHolding
+            ? 'border-b border-[#203151]/10 dark:border-white/10'
+            : 'border-b-2 border-[var(--pad-accent-line)]'
+        }`}
+      >
         <div className="max-w-5xl mx-auto h-[52px] px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-2">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
             {onBack && (
@@ -517,17 +531,18 @@ export function NotepadStream({
                 type="button"
                 onClick={onBack}
                 aria-label="Back to notepads"
-                className="md:hidden w-9 h-9 -ml-0.5 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors shrink-0"
+                className="md:hidden w-9 h-9 -ml-0.5 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[var(--pad-pill-bg)] transition-colors shrink-0"
               >
                 <ArrowLeft className="w-[18px] h-[18px]" />
               </button>
             )}
             <div className="flex items-center gap-2 min-w-0">
               <span
-                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center shrink-0 text-white text-xs font-semibold ${
-                  notepad.isSystemHolding ? 'bg-[#203151] dark:bg-[#2E2E2E]' : ''
+                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center shrink-0 text-xs font-semibold ${
+                  notepad.isSystemHolding
+                    ? 'bg-[#203151] text-white dark:bg-[#2E2E2E] dark:text-[#F4F0E8]'
+                    : 'bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]'
                 }`}
-                style={notepad.isSystemHolding ? undefined : { backgroundColor: notepad.color }}
               >
                 {notepad.privacyMode === 'hidden' ? (
                   <EyeOff className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -565,8 +580,8 @@ export function NotepadStream({
                   aria-label={`Privacy mode: ${activePrivacyOption.label}`}
                   className={`h-9 px-2 sm:px-2.5 rounded-xl inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                     notepad.privacyMode === 'standard'
-                      ? 'bg-[#EFE9DC] dark:bg-[#121212] text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#E4DCCB] dark:hover:bg-white/10'
-                      : 'bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212]'
+                      ? 'bg-[var(--pad-control-bg)] text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[var(--pad-pill-bg)]'
+                      : 'bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]'
                   }`}
                 >
                   <ActivePrivacyIcon className="w-3.5 h-3.5 shrink-0" />
@@ -594,8 +609,8 @@ export function NotepadStream({
                           }}
                           className={`w-full text-left px-3 py-2.5 rounded-xl flex items-start gap-2.5 transition-colors ${
                             selected
-                              ? 'bg-[#203151]/8 dark:bg-[#FFCB15]/14 text-[#203151] dark:text-[#FFCB15]'
-                              : 'hover:bg-[#EFE9DC]/65 dark:hover:bg-white/8'
+                              ? 'bg-[var(--pad-pill-bg)] text-[var(--pad-accent-text)]'
+                              : 'hover:bg-[var(--pad-pill-bg)]'
                           }`}
                         >
                           <Icon className="w-4 h-4 mt-0.5 shrink-0" />
@@ -619,14 +634,14 @@ export function NotepadStream({
               <div
                 role="group"
                 aria-label="Link view mode"
-                className="flex items-center p-0.5 rounded-xl bg-[#EFE9DC] dark:bg-[#121212]"
+                className="flex items-center p-0.5 rounded-xl bg-[var(--pad-control-bg)]"
               >
                 <button
                   type="button"
                   onClick={() => setLinkViewMode('split')}
                   className={`h-8 px-2 sm:px-2.5 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap ${
                     linkViewMode === 'split'
-                      ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] font-semibold shadow-sm'
+                      ? 'bg-[#FFFDF9] dark:bg-[#2E2E2E] text-[var(--pad-accent-text)] font-semibold shadow-sm'
                       : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
                   }`}
                 >
@@ -637,7 +652,7 @@ export function NotepadStream({
                   onClick={() => setLinkViewMode('daily')}
                   className={`h-8 px-2 sm:px-2.5 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap ${
                     linkViewMode === 'daily'
-                      ? 'bg-[#FFFDF9] dark:bg-[#333333] text-[#203151] dark:text-[#F4F0E8] font-semibold shadow-sm'
+                      ? 'bg-[#FFFDF9] dark:bg-[#2E2E2E] text-[var(--pad-accent-text)] font-semibold shadow-sm'
                       : 'text-[#203151]/60 dark:text-[#F4F0E8]/60 hover:text-[#203151] dark:hover:text-[#F4F0E8]'
                   }`}
                 >
@@ -656,8 +671,8 @@ export function NotepadStream({
                   title="Search in notepad"
                   className={`w-9 h-9 flex items-center justify-center rounded-xl transition-colors ${
                     searchOpen
-                      ? 'bg-[#EFE9DC] dark:bg-white/12 text-[#203151] dark:text-[#FFCB15]'
-                      : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                      ? 'bg-[var(--pad-pill-bg)] text-[var(--pad-accent-text)]'
+                      : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[var(--pad-pill-bg)]'
                   }`}
                 >
                   <Search className="w-[18px] h-[18px]" />
@@ -667,7 +682,7 @@ export function NotepadStream({
                   onClick={onEditNotepad}
                   aria-label="Notepad options"
                   title="Notepad options"
-                  className="w-9 h-9 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
+                  className="w-9 h-9 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[var(--pad-pill-bg)] transition-colors"
                 >
                   <SlidersHorizontal className="w-[18px] h-[18px]" />
                 </button>
@@ -699,8 +714,8 @@ export function NotepadStream({
                   aria-expanded={moreMenuOpen}
                   className={`w-9 h-9 flex items-center justify-center rounded-xl transition-colors ${
                     searchOpen || moreMenuOpen
-                      ? 'bg-[#EFE9DC] dark:bg-white/12 text-[#203151] dark:text-[#FFCB15]'
-                      : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                      ? 'bg-[var(--pad-pill-bg)] text-[var(--pad-accent-text)]'
+                      : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[var(--pad-pill-bg)]'
                   }`}
                 >
                   <MoreVertical className="w-[18px] h-[18px]" />
@@ -759,7 +774,7 @@ export function NotepadStream({
 
       {/* In-Notepad Search Bar */}
       {searchOpen && !isLockedAndSealed && (
-        <div className="shrink-0 bg-[#FFFDF9] dark:bg-[#1E1E1E] border-b border-[#203151]/10 dark:border-white/10">
+        <div className="shrink-0 bg-[var(--pad-header-bg)] border-b border-[var(--pad-border)]">
           <div className="max-w-3xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2">
             <Search className="w-4 h-4 text-[#203151]/55 dark:text-[#F4F0E8]/55 shrink-0" />
             <input
@@ -786,7 +801,7 @@ export function NotepadStream({
                 onToggleSearch(false);
               }}
               aria-label="Close search"
-              className="w-9 h-9 flex items-center justify-center rounded-xl hover:bg-[#EFE9DC] dark:hover:bg-white/10 shrink-0"
+              className="w-9 h-9 flex items-center justify-center rounded-xl hover:bg-[var(--pad-pill-bg)] shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -797,7 +812,7 @@ export function NotepadStream({
       {/* Link Cleanup / Migration Bar */}
       {!isLockedAndSealed &&
         (migratingLinks || deadStandaloneIds.length > 0 || duplicateIdList.length > 0) && (
-          <div className="shrink-0 px-3 sm:px-5 py-2 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 border-b border-[#203151]/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="shrink-0 px-3 sm:px-5 py-2 bg-[var(--pad-header-bg)] border-b border-[var(--pad-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="min-w-0 flex items-center gap-2 text-[#203151]/75 dark:text-[#F4F0E8]/75 truncate tabular-nums">
               {migratingLinks ? (
                 <span>Splitting bulk links into individual messages…</span>
@@ -822,7 +837,7 @@ export function NotepadStream({
               <button
                 type="button"
                 onClick={() => setCleanupModalOpen(true)}
-                className="min-h-[32px] px-3 rounded-lg bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ml-auto"
+                className="min-h-[32px] px-3 rounded-lg bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ml-auto"
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 Clean up ({combinedCleanupIds.length})
@@ -834,14 +849,14 @@ export function NotepadStream({
       {/* Locked Gate */}
       {isLockedAndSealed && (
         <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center p-6 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-[#EFE9DC] dark:bg-[#1E1E1E] flex items-center justify-center shrink-0">
-            <Lock className="w-7 h-7 text-[#203151] dark:text-[#FFCB15]" />
+          <div className="w-14 h-14 rounded-2xl bg-[var(--pad-control-bg)] flex items-center justify-center shrink-0">
+            <Lock className="w-7 h-7 text-[var(--pad-accent-text)]" />
           </div>
           <h2 className="mt-4 text-lg font-semibold break-words max-w-full">{notepad.name} is locked</h2>
           <button
             type="button"
             onClick={onRequestUnlock}
-            className="mt-5 min-h-[46px] px-6 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-sm font-semibold"
+            className="mt-5 min-h-[46px] px-6 rounded-xl bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)] text-sm font-semibold"
           >
             {biometricActive ? 'Unlock with fingerprint or PIN' : 'Unlock with PIN'}
           </button>
@@ -858,7 +873,7 @@ export function NotepadStream({
                   type="button"
                   disabled={loadingMore}
                   onClick={onLoadMore}
-                  className="min-h-[40px] px-4 rounded-xl bg-[#EFE9DC] dark:bg-[#1E1E1E] text-xs font-medium hover:opacity-90 disabled:opacity-50"
+                  className="min-h-[40px] px-4 rounded-xl bg-[var(--pad-control-bg)] hover:bg-[var(--pad-pill-bg)] text-xs font-medium disabled:opacity-50 transition-colors"
                 >
                   {loadingMore ? 'Loading older notes…' : 'Load older notes'}
                 </button>
@@ -1545,18 +1560,18 @@ export function NotepadStream({
 
           {/* Drag Overlay */}
           {isDragging && (
-            <div className="absolute inset-0 z-30 bg-[#203151]/20 dark:bg-[#FFCB15]/15 backdrop-blur-[2px] flex items-center justify-center pointer-events-none">
-              <div className="rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] px-6 py-4 text-sm font-semibold shadow-lg">
+            <div className="absolute inset-0 z-30 bg-[var(--pad-pill-bg)] backdrop-blur-[2px] flex items-center justify-center pointer-events-none">
+              <div className="rounded-2xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[var(--pad-border-strong)] px-6 py-4 text-sm font-semibold shadow-lg">
                 Drop files to attach to {notepad.name}
               </div>
             </div>
           )}
 
           {/* Composer */}
-          <div className="shrink-0 px-3 sm:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] bg-[#FFFDF9] dark:bg-[#1E1E1E] border-t border-[#203151]/10 dark:border-white/10">
+          <div className="shrink-0 px-3 sm:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] bg-[var(--pad-composer-bg)] border-t border-[var(--pad-border)] transition-colors duration-150">
             <div className="max-w-3xl mx-auto space-y-2">
               {composerExpanded && (
-                <div className="pt-0.5 pb-1.5 border-b border-[#203151]/8 dark:border-white/8">
+                <div className="pt-0.5 pb-1.5 border-b border-[var(--pad-border)]">
                   <MarkdownToolbar
                     compact
                     onFormat={handleComposerFormat}
@@ -1572,7 +1587,7 @@ export function NotepadStream({
                   {stagedFiles.map((file, idx) => (
                     <div
                       key={`${file.name}-${idx}`}
-                      className="flex items-center gap-1.5 rounded-lg bg-[#EFE9DC] dark:bg-[#2A2A2A] px-2.5 py-1.5 text-xs max-w-full"
+                      className="flex items-center gap-1.5 rounded-lg bg-[var(--pad-control-bg)] px-2.5 py-1.5 text-xs max-w-full"
                     >
                       <span className="truncate max-w-[180px]">{file.name}</span>
                       <button
@@ -1605,7 +1620,7 @@ export function NotepadStream({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   aria-label="Attach files"
-                  className="min-w-[38px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] flex items-center justify-center shrink-0 hover:opacity-90"
+                  className="min-w-[38px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[var(--pad-control-bg)] hover:bg-[var(--pad-pill-bg)] flex items-center justify-center shrink-0 transition-colors"
                 >
                   <Paperclip className="w-5 h-5" />
                 </button>
@@ -1617,7 +1632,7 @@ export function NotepadStream({
                   }}
                   aria-label="New drawing"
                   title="Draw a note"
-                  className="min-w-[38px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] flex items-center justify-center shrink-0 hover:opacity-90"
+                  className="min-w-[38px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[var(--pad-control-bg)] hover:bg-[var(--pad-pill-bg)] flex items-center justify-center shrink-0 transition-colors"
                 >
                   <Palette className="w-5 h-5" />
                 </button>
@@ -1632,8 +1647,8 @@ export function NotepadStream({
                   title={composerExpanded ? 'Collapse composer' : 'Format & code'}
                   className={`min-w-[38px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                     composerExpanded
-                      ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#363636] dark:text-[#FFCB15]'
-                      : 'bg-[#EFE9DC] dark:bg-[#2A2A2A] hover:opacity-90'
+                      ? 'bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]'
+                      : 'bg-[var(--pad-control-bg)] hover:bg-[var(--pad-pill-bg)]'
                   }`}
                 >
                   {composerExpanded ? (
@@ -1654,7 +1669,7 @@ export function NotepadStream({
                       ? 'Write Markdown or paste code… (Ctrl+Enter to send)'
                       : `Write to ${notepad.name}…`
                   }
-                  className={`flex-1 min-w-0 rounded-xl bg-[#F7F3EB] dark:bg-[#121212] border border-[#203151]/12 dark:border-white/12 px-3 sm:px-3.5 py-2.5 leading-snug resize-none focus:outline-none focus:ring-2 focus:ring-[#203151] dark:focus:ring-[#FFCB15] ${
+                  className={`flex-1 min-w-0 rounded-xl bg-[var(--pad-input-bg)] border border-[var(--pad-border)] px-3 sm:px-3.5 py-2.5 leading-snug resize-none focus:outline-none focus:ring-2 focus:ring-[var(--pad-accent-btn)] ${
                     composerExpanded
                       ? 'min-h-[104px] max-h-56 text-[14px] font-mono'
                       : 'min-h-[44px] sm:min-h-[46px] max-h-32 text-[15px]'
@@ -1665,7 +1680,7 @@ export function NotepadStream({
                   disabled={sending || (!draftText.trim() && stagedFiles.length === 0)}
                   onClick={() => void handleSend()}
                   aria-label="Send note"
-                  className="min-w-[40px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] flex items-center justify-center shrink-0 disabled:opacity-40 transition-opacity"
+                  className="min-w-[40px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)] flex items-center justify-center shrink-0 disabled:opacity-40 transition-opacity"
                 >
                   <Send className="w-4 h-4" />
                 </button>
