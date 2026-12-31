@@ -1,6 +1,6 @@
 # Changelog
 
-- **0.19.0**: Added adaptive notepad colour accents across mobile and sidebar notepad cards (subtle surface tint, tinted hairline border, top accent strip, and matching pin highlight) and inside open notepad streams (tinted header with a 2px bottom accent rule, subtle page canvas and composer washes, focus ring, and colour-matched Send and active toolbar controls with WCAG AA contrast in both light and dark modes).
+- **0.19.1**: Increased the message character limit from 8,000 to 128,000 characters to allow much longer notes while remaining well within Firestore's 1MB document size limit.
 - **0.18.2**: Fixed inline Markdown parsing so autolinked URLs containing underscores or emphasis characters (such as `https://mysortqr.com/qr_edit?token=..._MA-`) stay intact as a single clickable link, and enforced non-intraword boundaries on `_`/`__` emphasis so identifiers like `FUEL_FINDER_CLIENT_ID` keep their underscores instead of italicizing.
 - **0.18.1**: Fixed Android soft keyboard double-padding that collapsed the note editor behind a dark gap above the keyboard by removing the duplicate window-insets listener in `MainActivity`, and safeguarded `RichNoteEditorModal` with status-bar clearance and a `120px` minimum editor body height on short viewports.
 - **0.18.0**: Added compact numeric note counts to both tile and list views in the mobile Notepads gallery and desktop sidebar using Firestore server-side aggregations (hidden when a notebook has 0 notes, and kept in sync across creates, link splits, moves, deletes, and undo actions).

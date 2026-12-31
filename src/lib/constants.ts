@@ -5,7 +5,7 @@ export const VAULT_SETTINGS_DOC_ID = 'main';
 export const DRIVE_VAULT_FOLDER_NAME = 'Notey Vault';
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
-export const MAX_NOTE_TEXT_LEN = 8000;
+export const MAX_NOTE_TEXT_LEN = 128000;
 export const MAX_NOTEPAD_NAME_LEN = 80;
 export const MAX_DESIGN_TITLE_LEN = 120;
 export const MAX_DESIGN_NOTES_LEN = 2000;
