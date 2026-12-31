@@ -1,6 +1,11 @@
 import { Check } from 'lucide-react';
 import { Fragment, useMemo, type ReactNode } from 'react';
-import { isLinkFlaggedDead, tokenizeTextWithLinks, toSafeHref } from '../lib/links';
+import {
+  findLinkMatches,
+  isLinkFlaggedDead,
+  tokenizeTextWithLinks,
+  toSafeHref,
+} from '../lib/links';
 import { parseMarkdownBlocks } from '../lib/markdown';
 import type { NoteItem } from '../types/notey';
 import { CodeBlockCard } from './CodeBlockCard';
@@ -11,7 +16,7 @@ interface MarkdownContentProps {
 }
 
 const INLINE_TOKEN_PATTERN =
-  /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(\*\*([^*\n]+)\*\*|__([^_\n]+)__)|(~~([^~\n]+)~~)|(\*([^*\n]+)\*|_([^_\n]+)_)/
+  /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(\*\*(?!\s|\*)((?:[^*\n]|\*(?!\*))+)(?<!\s|\*)\*\*|(?<![\p{L}\p{N}_])__(?!\s|_)((?:[^_\n]|_(?!_))+)(?<!\s|_)__(?![\p{L}\p{N}_]))|(~~(?!\s)([^~\n]+)(?<!\s)~~)|(\*(?!\s)([^*\n]+)(?<!\s)\*|(?<![\p{L}\p{N}_])_(?!\s|_)((?:[^_\n]|(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}]))+)(?<!\s|_)_(?![\p{L}\p{N}_]))/u
     .source;
 
 const MAX_INLINE_DEPTH = 8;
@@ -52,26 +57,72 @@ function renderInlineMarkdown(
     return renderLinkifiedText(input, `${keyPrefix}-cap`, note);
   }
 
+  const linkMatches = findLinkMatches(input);
+  const regex = new RegExp(INLINE_TOKEN_PATTERN, 'gu');
   const nodes: ReactNode[] = [];
-  const regex = new RegExp(INLINE_TOKEN_PATTERN, 'g');
-  let lastIndex = 0;
+  let cursor = 0;
+  let linkIdx = 0;
   let tokenIdx = 0;
 
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(input)) !== null) {
-    if (match[0].length === 0) {
-      regex.lastIndex = match.index + 1;
+  let nextMdMatch = regex.exec(input);
+
+  while (cursor < input.length) {
+    while (linkIdx < linkMatches.length && linkMatches[linkIdx].start < cursor) {
+      linkIdx += 1;
+    }
+    while (nextMdMatch && nextMdMatch.index < cursor) {
+      regex.lastIndex = cursor;
+      nextMdMatch = regex.exec(input);
+    }
+
+    const nextLink = linkIdx < linkMatches.length ? linkMatches[linkIdx] : null;
+    if (!nextLink && !nextMdMatch) break;
+
+    const useLink =
+      nextLink !== null && (nextMdMatch === null || nextLink.start < nextMdMatch.index);
+
+    if (useLink && nextLink) {
+      if (nextLink.start > cursor) {
+        nodes.push(
+          <Fragment key={`${keyPrefix}-t-${tokenIdx}`}>
+            {input.slice(cursor, nextLink.start)}
+          </Fragment>
+        );
+      }
+      const dead = note ? isLinkFlaggedDead(note, nextLink.value) : false;
+      nodes.push(
+        <a
+          key={`${keyPrefix}-l-${tokenIdx}`}
+          href={nextLink.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`underline underline-offset-2 break-all ${
+            dead
+              ? 'line-through text-[#9E473E]/75 dark:text-[#F7A49B]/75'
+              : 'text-[#2E5A88] dark:text-[#8BB8E8]'
+          }`}
+        >
+          {nextLink.value}
+        </a>
+      );
+      cursor = nextLink.end;
+      linkIdx += 1;
+      tokenIdx += 1;
       continue;
     }
 
-    const matchEnd = regex.lastIndex;
-    if (match.index > lastIndex) {
+    const match = nextMdMatch!;
+    if (match[0].length === 0) {
+      regex.lastIndex = match.index + 1;
+      nextMdMatch = regex.exec(input);
+      continue;
+    }
+
+    if (match.index > cursor) {
       nodes.push(
-        ...renderLinkifiedText(
-          input.slice(lastIndex, match.index),
-          `${keyPrefix}-p-${tokenIdx}`,
-          note
-        )
+        <Fragment key={`${keyPrefix}-t-${tokenIdx}`}>
+          {input.slice(cursor, match.index)}
+        </Fragment>
       );
     }
 
@@ -133,13 +184,14 @@ function renderInlineMarkdown(
       );
     }
 
-    lastIndex = matchEnd;
+    cursor = match.index + match[0].length;
+    nextMdMatch = regex.exec(input);
     tokenIdx += 1;
   }
 
-  if (lastIndex < input.length) {
+  if (cursor < input.length) {
     nodes.push(
-      ...renderLinkifiedText(input.slice(lastIndex), `${keyPrefix}-end-${tokenIdx}`, note)
+      <Fragment key={`${keyPrefix}-end-${tokenIdx}`}>{input.slice(cursor)}</Fragment>
     );
   }
 

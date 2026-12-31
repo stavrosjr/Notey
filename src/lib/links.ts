@@ -118,14 +118,20 @@ export function canonicalizeUrlKey(raw: string): string {
   }
 }
 
+export interface LinkMatch {
+  start: number;
+  end: number;
+  value: string;
+  href: string;
+}
+
 /**
- * Splits note text into plain-text and clickable link segments.
+ * Finds all clickable URLs/domains in text along with their character offsets.
  */
-export function tokenizeTextWithLinks(text: string): TextLinkSegment[] {
+export function findLinkMatches(text: string): LinkMatch[] {
   if (!text) return [];
-  const segments: TextLinkSegment[] = [];
+  const matches: LinkMatch[] = [];
   const regex = new RegExp(URL_TOKEN_PATTERN, 'gi');
-  let lastIndex = 0;
 
   let match: RegExpExecArray | null;
   while ((match = regex.exec(text)) !== null) {
@@ -144,13 +150,30 @@ export function tokenizeTextWithLinks(text: string): TextLinkSegment[] {
     const href = toSafeHref(cleaned);
     if (!href) continue;
 
-    if (start > lastIndex) {
-      segments.push({ type: 'text', value: text.slice(lastIndex, start) });
-    }
-    segments.push({ type: 'link', value: cleaned, href });
-    lastIndex = start + cleaned.length;
+    const end = start + cleaned.length;
+    matches.push({ start, end, value: cleaned, href });
     // Reset regex position so trailing punctuation trimmed from cleaned is preserved as text
-    regex.lastIndex = lastIndex;
+    regex.lastIndex = end;
+  }
+
+  return matches;
+}
+
+/**
+ * Splits note text into plain-text and clickable link segments.
+ */
+export function tokenizeTextWithLinks(text: string): TextLinkSegment[] {
+  if (!text) return [];
+  const matches = findLinkMatches(text);
+  const segments: TextLinkSegment[] = [];
+  let lastIndex = 0;
+
+  for (const m of matches) {
+    if (m.start > lastIndex) {
+      segments.push({ type: 'text', value: text.slice(lastIndex, m.start) });
+    }
+    segments.push({ type: 'link', value: m.value, href: m.href });
+    lastIndex = m.end;
   }
 
   if (lastIndex < text.length) {

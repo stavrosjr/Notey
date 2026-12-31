@@ -1,5 +1,6 @@
 # Changelog
 
+- **0.18.2**: Fixed inline Markdown parsing so autolinked URLs containing underscores or emphasis characters (such as `https://mysortqr.com/qr_edit?token=..._MA-`) stay intact as a single clickable link, and enforced non-intraword boundaries on `_`/`__` emphasis so identifiers like `FUEL_FINDER_CLIENT_ID` keep their underscores instead of italicizing.
 - **0.18.1**: Fixed Android soft keyboard double-padding that collapsed the note editor behind a dark gap above the keyboard by removing the duplicate window-insets listener in `MainActivity`, and safeguarded `RichNoteEditorModal` with status-bar clearance and a `120px` minimum editor body height on short viewports.
 - **0.18.0**: Added compact numeric note counts to both tile and list views in the mobile Notepads gallery and desktop sidebar using Firestore server-side aggregations (hidden when a notebook has 0 notes, and kept in sync across creates, link splits, moves, deletes, and undo actions).
 - **0.17.1**: Enabled editing sizing labels on placed dimension arrows even while grouped with shapes or groups (keeping the group selected on save, adding quick label-switcher buttons when a group contains multiple dimensions, auto-selecting existing text, showing `Save` while editing, and clearing edit state cleanly on cancel or `Esc`).
