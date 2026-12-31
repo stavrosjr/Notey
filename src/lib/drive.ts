@@ -218,6 +218,52 @@ export function clearDrivePreviewCache(): void {
   previewObjectUrlCache.clear();
 }
 
+export async function upsertDriveFileBlob(
+  existingFileId: string | undefined,
+  blob: Blob,
+  name: string,
+  mimeType: string,
+  folderId: string,
+  onProgress?: (percent: number) => void
+): Promise<DriveUploadResult> {
+  if (!existingFileId) {
+    return uploadBlobToDrive(blob, name, mimeType, folderId, onProgress);
+  }
+  const patchUrl = `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFileId)}?uploadType=multipart&fields=id,name,mimeType,size`;
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify({ name })], { type: 'application/json' }));
+  form.append('file', blob, name);
+
+  const res = await fetchWithDriveRetry(patchUrl, {
+    method: 'PATCH',
+    body: form,
+  });
+  if (res.status === 404) {
+    return uploadBlobToDrive(blob, name, mimeType, folderId, onProgress);
+  }
+  if (!res.ok) {
+    throw new Error(`Drive file update failed (${res.status}).`);
+  }
+  const parsed = (await res.json()) as {
+    id: string;
+    name: string;
+    mimeType?: string;
+    size?: string;
+  };
+  if (onProgress) onProgress(100);
+  const cached = previewObjectUrlCache.get(existingFileId);
+  if (cached) {
+    URL.revokeObjectURL(cached);
+    previewObjectUrlCache.delete(existingFileId);
+  }
+  return {
+    id: parsed.id,
+    name: parsed.name || name,
+    mimeType: parsed.mimeType || mimeType || 'application/octet-stream',
+    sizeBytes: parsed.size ? Number(parsed.size) : blob.size,
+  };
+}
+
 export async function fetchDriveFileBlob(driveFileId: string): Promise<Blob> {
   const res = await fetchWithDriveRetry(
     `${DRIVE_FILES_URL}/${encodeURIComponent(driveFileId)}?alt=media`
@@ -226,6 +272,12 @@ export async function fetchDriveFileBlob(driveFileId: string): Promise<Blob> {
     throw new Error(`Could not load file from Google Drive (${res.status}).`);
   }
   return res.blob();
+}
+
+export async function fetchDriveJson<T>(driveFileId: string): Promise<T> {
+  const blob = await fetchDriveFileBlob(driveFileId);
+  const text = await blob.text();
+  return JSON.parse(text) as T;
 }
 
 export async function getDrivePreviewObjectUrl(driveFileId: string): Promise<string> {

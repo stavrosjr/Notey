@@ -1,4 +1,4 @@
-import { Pin, Search, Star, X } from 'lucide-react';
+import { ArrowLeft, Pin, Search, Star, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { formatDateHeader, formatTimeOnly } from '../lib/constants';
 import type { Notepad, NoteItem } from '../types/notey';
@@ -10,6 +10,7 @@ interface OverallSearchViewProps {
   notepadsById: Record<string, Notepad>;
   loading: boolean;
   onSelectResult: (note: NoteItem) => void;
+  onBack?: () => void;
 }
 
 export function OverallSearchView({
@@ -19,6 +20,7 @@ export function OverallSearchView({
   notepadsById,
   loading,
   onSelectResult,
+  onBack,
 }: OverallSearchViewProps) {
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -34,26 +36,39 @@ export function OverallSearchView({
   return (
     <div className="flex flex-col h-full bg-[#F7F3EB] dark:bg-[#121212]">
       <div className="shrink-0 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-2">
-          <div className="max-w-3xl mx-auto flex items-center gap-2.5 rounded-xl bg-[#F7F3EB] dark:bg-[#121212] border border-[#203151]/12 dark:border-white/12 px-3 h-10 focus-within:ring-2 focus-within:ring-[#203151]/25 dark:focus-within:ring-[#FFCB15]/40">
-            <Search className="w-4 h-4 text-[#203151]/55 dark:text-[#F4F0E8]/55 shrink-0" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => onQueryChange(e.target.value)}
-              placeholder="Search notes, links, or filenames…"
-              className="flex-1 min-w-0 bg-transparent text-[15px] focus:outline-none"
-            />
-            {query && (
+        <div className="max-w-5xl mx-auto px-3 sm:px-6 py-2">
+          <div className="max-w-3xl mx-auto flex items-center gap-2">
+            {onBack && (
               <button
                 type="button"
-                onClick={() => onQueryChange('')}
-                aria-label="Clear search"
-                className="w-8 h-8 -mr-1 flex items-center justify-center rounded-lg hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors shrink-0"
+                onClick={onBack}
+                aria-label="Back to notepads"
+                title="Back to notepads"
+                className="md:hidden w-9 h-9 -ml-1 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors shrink-0"
               >
-                <X className="w-4 h-4" />
+                <ArrowLeft className="w-5 h-5" />
               </button>
             )}
+            <div className="flex-1 min-w-0 flex items-center gap-2.5 rounded-xl bg-[#F7F3EB] dark:bg-[#121212] border border-[#203151]/12 dark:border-white/12 px-3 h-10 focus-within:ring-2 focus-within:ring-[#203151]/25 dark:focus-within:ring-[#FFCB15]/40">
+              <Search className="w-4 h-4 text-[#203151]/55 dark:text-[#F4F0E8]/55 shrink-0" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => onQueryChange(e.target.value)}
+                placeholder="Search Holding Area & unlocked notepads…"
+                className="flex-1 min-w-0 bg-transparent text-[15px] focus:outline-none"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => onQueryChange('')}
+                  aria-label="Clear search"
+                  className="w-8 h-8 -mr-1 flex items-center justify-center rounded-lg hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -66,7 +81,7 @@ export function OverallSearchView({
 
           {!loading && !query.trim() && (
             <div className="py-16 text-center text-sm text-[#203151]/65 dark:text-[#F4F0E8]/65">
-              Type a keyword, link, or filename to search across unlocked notepads.
+              Type a keyword, link, or filename to search across Holding Area and unlocked notepads.
             </div>
           )}
 

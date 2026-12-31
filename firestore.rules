@@ -285,5 +285,97 @@ service cloud.firestore {
         && isValidId(noteId)
         && existing().ownerUid == request.auth.uid;
     }
+
+    function isValidDesignDraft(data, uid) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'title',
+          'status',
+          'artboardWidth',
+          'artboardHeight',
+          'layerCount',
+          'layerNames',
+          'buildNotes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'title',
+          'status',
+          'artboardWidth',
+          'artboardHeight',
+          'layerCount',
+          'layerNames',
+          'buildNotes',
+          'driveSidecarFileId',
+          'drivePreviewFileId',
+          'publishedNotepadId',
+          'publishedNotepadName',
+          'publishedNoteId',
+          'publishedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerUid is string
+        && data.ownerUid == uid
+        && data.ownerUid.size() <= 128
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.status is string
+        && data.status in ['draft', 'published']
+        && data.artboardWidth is int
+        && (data.artboardWidth == 1920 || data.artboardWidth == 1280)
+        && data.artboardHeight is int
+        && (data.artboardHeight == 1280 || data.artboardHeight == 1600)
+        && data.layerCount is int
+        && data.layerCount >= 1
+        && data.layerCount <= 30
+        && data.layerNames is list
+        && data.layerNames.size() <= 15
+        && (data.layerNames.size() == 0 || (data.layerNames[0] is string && data.layerNames[0].size() <= 40))
+        && data.buildNotes is string
+        && data.buildNotes.size() <= 2000
+        && isValidOptionalString(data, 'driveSidecarFileId', 128)
+        && isValidOptionalString(data, 'drivePreviewFileId', 128)
+        && (!('publishedNotepadId' in data) || isValidId(data.publishedNotepadId))
+        && isValidOptionalString(data, 'publishedNotepadName', 80)
+        && (!('publishedNoteId' in data) || isValidId(data.publishedNoteId))
+        && (!('publishedAt' in data) || (data.publishedAt is int && data.publishedAt >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Owner-only Design Draft Metadata (canvas layers/ops live in IndexedDB + Drive JSON sidecar)
+    match /users/{uid}/designDrafts/{designId} {
+      allow get: if isOwner(uid) && isValidId(designId);
+      allow list: if isOwner(uid) && existing().ownerUid == request.auth.uid;
+      allow create: if isVerifiedOwner(uid)
+        && isValidId(designId)
+        && isValidDesignDraft(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(uid)
+        && isValidId(designId)
+        && isValidDesignDraft(incoming(), uid)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'layerCount', 'layerNames', 'buildNotes', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'layerCount', 'layerNames', 'buildNotes', 'driveSidecarFileId', 'drivePreviewFileId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['driveSidecarFileId', 'drivePreviewFileId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['driveSidecarFileId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['drivePreviewFileId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'publishedNotepadId', 'publishedNotepadName', 'publishedNoteId', 'publishedAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'publishedNotepadId', 'publishedNotepadName', 'publishedNoteId', 'publishedAt', 'driveSidecarFileId', 'drivePreviewFileId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'layerCount', 'layerNames', 'buildNotes', 'driveSidecarFileId', 'drivePreviewFileId', 'publishedNotepadId', 'publishedNotepadName', 'publishedNoteId', 'publishedAt', 'updatedAt'])
+        );
+      allow delete: if isVerifiedOwner(uid)
+        && isValidId(designId)
+        && existing().ownerUid == request.auth.uid;
+    }
   }
 }

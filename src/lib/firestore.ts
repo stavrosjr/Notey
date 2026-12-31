@@ -21,6 +21,8 @@ import {
 } from 'firebase/firestore';
 import type {
   AutoLockMinutes,
+  DesignDraftMeta,
+  DesignStatus,
   NoteAttachment,
   Notepad,
   NoteItem,
@@ -34,6 +36,9 @@ import {
   generateSafeId,
   HOLDING_AREA_ID,
   MAX_ATTACHMENTS_PER_NOTE,
+  MAX_DESIGN_LAYERS_META,
+  MAX_DESIGN_NOTES_LEN,
+  MAX_DESIGN_TITLE_LEN,
   MAX_LINKS_PER_NOTE,
   MAX_NOTE_TEXT_LEN,
   MAX_NOTEPAD_NAME_LEN,
@@ -1032,5 +1037,217 @@ export async function deleteNotepadAndNotes(
     await deleteDoc(doc(db, padPath));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, padPath);
+  }
+}
+
+function mapDesignDraft(
+  snap: QueryDocumentSnapshot | { id: string; data: () => Record<string, unknown> }
+): DesignDraftMeta {
+  const data = snap.data();
+  const createdAt = tsToMs(data.createdAt);
+  const updatedAt = tsToMs(data.updatedAt);
+  const status: DesignStatus = data.status === 'published' ? 'published' : 'draft';
+  const artboardWidth: 1920 | 1280 = data.artboardWidth === 1280 ? 1280 : 1920;
+  const artboardHeight: 1280 | 1600 = data.artboardHeight === 1600 ? 1600 : 1280;
+  const rawNames = Array.isArray(data.layerNames) ? data.layerNames : [];
+  return {
+    id: snap.id,
+    ownerUid: String(data.ownerUid || ''),
+    title: String(data.title || 'Untitled Design'),
+    status,
+    artboardWidth,
+    artboardHeight,
+    layerCount:
+      typeof data.layerCount === 'number' && Number.isFinite(data.layerCount)
+        ? Math.max(1, Math.min(30, Math.round(data.layerCount)))
+        : 1,
+    layerNames: rawNames
+      .filter((n): n is string => typeof n === 'string')
+      .map((n) => n.slice(0, 40))
+      .slice(0, MAX_DESIGN_LAYERS_META),
+    buildNotes: typeof data.buildNotes === 'string' ? data.buildNotes : '',
+    driveSidecarFileId:
+      typeof data.driveSidecarFileId === 'string' ? data.driveSidecarFileId : undefined,
+    drivePreviewFileId:
+      typeof data.drivePreviewFileId === 'string' ? data.drivePreviewFileId : undefined,
+    publishedNotepadId:
+      typeof data.publishedNotepadId === 'string' ? data.publishedNotepadId : undefined,
+    publishedNotepadName:
+      typeof data.publishedNotepadName === 'string' ? data.publishedNotepadName : undefined,
+    publishedNoteId:
+      typeof data.publishedNoteId === 'string' ? data.publishedNoteId : undefined,
+    publishedAt: typeof data.publishedAt === 'number' ? data.publishedAt : undefined,
+    createdAt,
+    updatedAt,
+  };
+}
+
+export async function listDesignDrafts(uid: string): Promise<DesignDraftMeta[]> {
+  const path = `users/${uid}/designDrafts`;
+  try {
+    const q = query(collection(db, path), where('ownerUid', '==', uid), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapDesignDraft(d)).sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function createDesignDraftMeta(
+  uid: string,
+  input: {
+    id?: string;
+    title: string;
+    status?: DesignStatus;
+    artboardWidth: 1920 | 1280;
+    artboardHeight: 1280 | 1600;
+    layerCount: number;
+    layerNames: string[];
+    buildNotes: string;
+    driveSidecarFileId?: string;
+    drivePreviewFileId?: string;
+  }
+): Promise<DesignDraftMeta> {
+  const id = input.id || generateSafeId('dsg');
+  const path = `users/${uid}/designDrafts/${id}`;
+  const cleanTitle = input.title.trim().slice(0, MAX_DESIGN_TITLE_LEN) || 'Untitled Design';
+  const cleanNotes = input.buildNotes.slice(0, MAX_DESIGN_NOTES_LEN);
+  const cleanLayerCount = Math.max(1, Math.min(30, Math.round(input.layerCount)));
+  const cleanLayerNames = input.layerNames
+    .map((n) => n.trim().slice(0, 40))
+    .filter(Boolean)
+    .slice(0, MAX_DESIGN_LAYERS_META);
+  const status: DesignStatus = input.status === 'published' ? 'published' : 'draft';
+
+  const payload: Record<string, unknown> = {
+    ownerUid: uid,
+    title: cleanTitle,
+    status,
+    artboardWidth: input.artboardWidth,
+    artboardHeight: input.artboardHeight,
+    layerCount: cleanLayerCount,
+    layerNames: cleanLayerNames,
+    buildNotes: cleanNotes,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (input.driveSidecarFileId) {
+    payload.driveSidecarFileId = input.driveSidecarFileId.slice(0, 128);
+  }
+  if (input.drivePreviewFileId) {
+    payload.drivePreviewFileId = input.drivePreviewFileId.slice(0, 128);
+  }
+
+  try {
+    await setDoc(doc(db, path), payload);
+    const now = Date.now();
+    return {
+      id,
+      ownerUid: uid,
+      title: cleanTitle,
+      status,
+      artboardWidth: input.artboardWidth,
+      artboardHeight: input.artboardHeight,
+      layerCount: cleanLayerCount,
+      layerNames: cleanLayerNames,
+      buildNotes: cleanNotes,
+      driveSidecarFileId: input.driveSidecarFileId,
+      drivePreviewFileId: input.drivePreviewFileId,
+      createdAt: now,
+      updatedAt: now,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function renameDesignDraftMeta(
+  uid: string,
+  designId: string,
+  title: string
+): Promise<void> {
+  const path = `users/${uid}/designDrafts/${designId}`;
+  const cleanTitle = title.trim().slice(0, MAX_DESIGN_TITLE_LEN) || 'Untitled Design';
+  try {
+    await updateDoc(doc(db, path), {
+      title: cleanTitle,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateDesignDraftMeta(
+  uid: string,
+  designId: string,
+  updates: {
+    title?: string;
+    status?: DesignStatus;
+    layerCount?: number;
+    layerNames?: string[];
+    buildNotes?: string;
+    driveSidecarFileId?: string;
+    drivePreviewFileId?: string;
+    publishedNotepadId?: string;
+    publishedNotepadName?: string;
+    publishedNoteId?: string;
+    publishedAt?: number;
+  }
+): Promise<void> {
+  const path = `users/${uid}/designDrafts/${designId}`;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (updates.title !== undefined) {
+    payload.title = updates.title.trim().slice(0, MAX_DESIGN_TITLE_LEN) || 'Untitled Design';
+  }
+  if (updates.status !== undefined) {
+    payload.status = updates.status;
+  }
+  if (updates.layerCount !== undefined) {
+    payload.layerCount = Math.max(1, Math.min(30, Math.round(updates.layerCount)));
+  }
+  if (updates.layerNames !== undefined) {
+    payload.layerNames = updates.layerNames
+      .map((n) => n.trim().slice(0, 40))
+      .filter(Boolean)
+      .slice(0, MAX_DESIGN_LAYERS_META);
+  }
+  if (updates.buildNotes !== undefined) {
+    payload.buildNotes = updates.buildNotes.slice(0, MAX_DESIGN_NOTES_LEN);
+  }
+  if (updates.driveSidecarFileId !== undefined) {
+    payload.driveSidecarFileId = updates.driveSidecarFileId.slice(0, 128);
+  }
+  if (updates.drivePreviewFileId !== undefined) {
+    payload.drivePreviewFileId = updates.drivePreviewFileId.slice(0, 128);
+  }
+  if (updates.publishedNotepadId !== undefined) {
+    payload.publishedNotepadId = updates.publishedNotepadId;
+  }
+  if (updates.publishedNotepadName !== undefined) {
+    payload.publishedNotepadName = updates.publishedNotepadName.slice(0, MAX_NOTEPAD_NAME_LEN);
+  }
+  if (updates.publishedNoteId !== undefined) {
+    payload.publishedNoteId = updates.publishedNoteId;
+  }
+  if (updates.publishedAt !== undefined) {
+    payload.publishedAt = updates.publishedAt;
+  }
+
+  try {
+    await updateDoc(doc(db, path), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteDesignDraftMeta(uid: string, designId: string): Promise<void> {
+  const path = `users/${uid}/designDrafts/${designId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }

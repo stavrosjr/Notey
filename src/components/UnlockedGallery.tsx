@@ -1,4 +1,4 @@
-import { Cloud, Eye, EyeOff, Lock, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Cloud, Eye, EyeOff, Lock, RefreshCw } from 'lucide-react';
 import { formatDateHeader } from '../lib/constants';
 import type { NoteAttachment, Notepad, NoteItem } from '../types/notey';
 import { AttachmentCard } from './AttachmentCard';
@@ -15,6 +15,7 @@ interface UnlockedGalleryProps {
   onRefresh: () => void;
   onConnectDrive: () => void;
   onOpenAttachment: (note: NoteItem, attachment: NoteAttachment) => void;
+  onBack?: () => void;
 }
 
 export function UnlockedGallery({
@@ -29,6 +30,7 @@ export function UnlockedGallery({
   onRefresh,
   onConnectDrive,
   onOpenAttachment,
+  onBack,
 }: UnlockedGalleryProps) {
   const mediaItems = notes.flatMap((note) => {
     const pad = notepadsById[note.notepadId];
@@ -44,13 +46,26 @@ export function UnlockedGallery({
     <div className="flex flex-col h-full bg-[#F7F3EB] dark:bg-[#121212]">
       <div className="shrink-0 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
         <div className="max-w-5xl mx-auto h-[52px] px-3 sm:px-6 flex items-center justify-between gap-2">
-          <div className="flex items-baseline gap-2 min-w-0 flex-1">
-            <h1 className="text-[15px] sm:text-base font-semibold truncate">Media</h1>
-            {!loading && mediaItems.length > 0 && (
-              <span className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums shrink-0">
-                {mediaItems.length}
-              </span>
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label="Back to notepads"
+                title="Back to notepads"
+                className="md:hidden w-9 h-9 -ml-1.5 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
             )}
+            <div className="flex items-baseline gap-2 min-w-0 flex-1">
+              <h1 className="text-[15px] sm:text-base font-semibold truncate">Media</h1>
+              {!loading && mediaItems.length > 0 && (
+                <span className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums shrink-0">
+                  {mediaItems.length}
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {showPrivateToggle && (
@@ -127,7 +142,7 @@ export function UnlockedGallery({
             <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-6">
               <h2 className="text-base font-semibold">No media yet</h2>
               <p className="mt-1.5 text-sm text-[#203151]/65 dark:text-[#F4F0E8]/65 max-w-sm">
-                Photos, videos, PDFs, and files saved in your notepads appear here.
+                Photos, videos, PDFs, and files saved in Holding Area and your notepads appear here.
               </p>
             </div>
           )}

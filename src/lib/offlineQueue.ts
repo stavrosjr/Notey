@@ -1,9 +1,10 @@
-import type { QueuedMediaRecord } from '../types/notey';
+import type { DesignDraftLocalRecord, QueuedMediaRecord } from '../types/notey';
 
 const DB_NAME = 'notey-offline-vault';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const MEDIA_STORE = 'mediaQueue';
 const SHARE_STORE = 'pwaShares';
+const DESIGN_STORE = 'designDrafts';
 
 interface RawPwaShareRecord {
   id: string;
@@ -30,11 +31,62 @@ function openQueueDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(SHARE_STORE)) {
         db.createObjectStore(SHARE_STORE, { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains(DESIGN_STORE)) {
+        const designStore = db.createObjectStore(DESIGN_STORE, { keyPath: 'id' });
+        designStore.createIndex('ownerUid', 'ownerUid', { unique: false });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('IndexedDB unavailable'));
   });
   return dbPromise;
+}
+
+export async function saveLocalDesignDraft(record: DesignDraftLocalRecord): Promise<void> {
+  const db = await openQueueDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DESIGN_STORE, 'readwrite');
+    tx.objectStore(DESIGN_STORE).put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getLocalDesignDraft(id: string): Promise<DesignDraftLocalRecord | null> {
+  const db = await openQueueDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DESIGN_STORE, 'readonly');
+    const req = tx.objectStore(DESIGN_STORE).get(id);
+    req.onsuccess = () => resolve((req.result as DesignDraftLocalRecord) || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function listLocalDesignDraftsForUser(
+  ownerUid: string
+): Promise<DesignDraftLocalRecord[]> {
+  const db = await openQueueDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DESIGN_STORE, 'readonly');
+    const index = tx.objectStore(DESIGN_STORE).index('ownerUid');
+    const req = index.getAll(ownerUid);
+    req.onsuccess = () => {
+      const items = (req.result || []) as DesignDraftLocalRecord[];
+      items.sort((a, b) => b.updatedAt - a.updatedAt);
+      resolve(items);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function deleteLocalDesignDraft(id: string): Promise<void> {
+  const db = await openQueueDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DESIGN_STORE, 'readwrite');
+    tx.objectStore(DESIGN_STORE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 export async function enqueueMediaBlob(record: QueuedMediaRecord): Promise<void> {

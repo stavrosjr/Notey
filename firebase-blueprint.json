@@ -56,6 +56,30 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerUid", "notepadId", "text", "links", "attachments", "dateKey", "source", "createdAt", "updatedAt"]
+    },
+    "DesignDraft": {
+      "title": "DesignDraft",
+      "description": "Lightweight metadata for technical build drafts; full canvas layers, strokes, and PNG exports live in IndexedDB and Google Drive.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "artboardWidth": { "type": "number", "enum": [1920, 1280] },
+        "artboardHeight": { "type": "number", "enum": [1280, 1600] },
+        "layerCount": { "type": "number" },
+        "layerNames": { "type": "array" },
+        "buildNotes": { "type": "string", "maxLength": 2000 },
+        "driveSidecarFileId": { "type": "string", "maxLength": 128 },
+        "drivePreviewFileId": { "type": "string", "maxLength": 128 },
+        "publishedNotepadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "publishedNotepadName": { "type": "string", "maxLength": 80 },
+        "publishedNoteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "publishedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "title", "status", "artboardWidth", "artboardHeight", "layerCount", "layerNames", "buildNotes", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -70,6 +94,10 @@
     "/users/{uid}/privateNotes/{noteId}": {
       "schema": { "$ref": "#/entities/PrivateNote" },
       "description": "Owner-only compact note records referencing media in Google Drive."
+    },
+    "/users/{uid}/designDrafts/{designId}": {
+      "schema": { "$ref": "#/entities/DesignDraft" },
+      "description": "Owner-only lightweight technical build draft metadata referencing Drive sidecars and previews."
     }
   }
 }

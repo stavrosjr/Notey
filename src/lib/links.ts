@@ -25,8 +25,9 @@ const COMMON_TLDS = new Set([
 ]);
 
 // Combined pattern matching explicit http(s) URLs, www. domains, and bare domains.
-const URL_TOKEN_REGEX =
-  /(?:https?:\/\/[^\s<>"'`{}|\\^[\]]+)|(?:www\.[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?::\d{1,5})?(?:\/[^\s<>"'`{}|\\^[\]]*)?)|(?:(?<![a-zA-Z0-9@._/-])(?:[a-zA-Z0-9-]+\.)+([a-zA-Z]{2,24})(?::\d{1,5})?(?:[/?#][^\s<>"'`{}|\\^[\]]*)?)/gi;
+const URL_TOKEN_PATTERN =
+  /(?:https?:\/\/[^\s<>"'`{}|\\^[\]]+)|(?:www\.[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?::\d{1,5})?(?:\/[^\s<>"'`{}|\\^[\]]*)?)|(?:(?<![a-zA-Z0-9@._/-])(?:[a-zA-Z0-9-]+\.)+([a-zA-Z]{2,24})(?::\d{1,5})?(?:[/?#][^\s<>"'`{}|\\^[\]]*)?)/
+    .source;
 
 function trimTrailingPunctuation(raw: string): string {
   let cleaned = raw;
@@ -123,17 +124,21 @@ export function canonicalizeUrlKey(raw: string): string {
 export function tokenizeTextWithLinks(text: string): TextLinkSegment[] {
   if (!text) return [];
   const segments: TextLinkSegment[] = [];
+  const regex = new RegExp(URL_TOKEN_PATTERN, 'gi');
   let lastIndex = 0;
-  URL_TOKEN_REGEX.lastIndex = 0;
 
   let match: RegExpExecArray | null;
-  while ((match = URL_TOKEN_REGEX.exec(text)) !== null) {
+  while ((match = regex.exec(text)) !== null) {
     const rawMatch = match[0];
     const start = match.index;
+    if (rawMatch.length === 0) {
+      regex.lastIndex = start + 1;
+      continue;
+    }
     const bareTld = match[1];
     const cleaned = trimTrailingPunctuation(rawMatch);
 
-    if (!isValidCandidate(cleaned, bareTld)) {
+    if (!cleaned || !isValidCandidate(cleaned, bareTld)) {
       continue;
     }
     const href = toSafeHref(cleaned);
@@ -145,7 +150,7 @@ export function tokenizeTextWithLinks(text: string): TextLinkSegment[] {
     segments.push({ type: 'link', value: cleaned, href });
     lastIndex = start + cleaned.length;
     // Reset regex position so trailing punctuation trimmed from cleaned is preserved as text
-    URL_TOKEN_REGEX.lastIndex = lastIndex;
+    regex.lastIndex = lastIndex;
   }
 
   if (lastIndex < text.length) {

@@ -5,6 +5,7 @@ import type { User } from 'firebase/auth';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   Cloud,
+  Compass,
   EyeOff,
   FolderKanban,
   Images,
@@ -23,6 +24,12 @@ import { NotepadStream } from './components/NotepadStream';
 
 const ConfirmModal = lazy(() =>
   import('./components/ConfirmModal').then((m) => ({ default: m.ConfirmModal }))
+);
+const DesignsView = lazy(() =>
+  import('./components/DesignsView').then((m) => ({ default: m.DesignsView }))
+);
+const DrawingPadModal = lazy(() =>
+  import('./components/DrawingPadModal').then((m) => ({ default: m.DrawingPadModal }))
 );
 const MediaViewerModal = lazy(() =>
   import('./components/MediaViewerModal').then((m) => ({ default: m.MediaViewerModal }))
@@ -93,9 +100,19 @@ import {
   deleteDriveFile,
   DriveNotConnectedError,
   DriveUnauthorizedError,
+  fetchDriveFileBlob,
   findOrCreateVaultFolder,
   uploadBlobToDrive,
 } from './lib/drive';
+import {
+  buildPublishedDesignSummary,
+  createEmptyDesignPayload,
+  deleteDesignDraftAll,
+  duplicateDesignDraftAll,
+  hydrateDesignDraftPayload,
+  saveDesignDraftAll,
+  type DesignStarterPreset,
+} from './lib/designDrafts';
 import {
   clearInMemoryDriveToken,
   connectGoogleDriveAccess,
@@ -121,12 +138,15 @@ import {
   ensureVaultBootstrap,
   fetchAllNotesInNotepad,
   fetchUnlockedNotesForSearchAndGallery,
+  listDesignDrafts,
   listNotepads,
   listNotesForNotepad,
   moveNoteToNotepad,
   moveNotesBatch,
   readCachedVaultAndHolding,
+  renameDesignDraftMeta,
   replaceNoteWithSplitLinks,
+  updateDesignDraftMeta,
   updateNoteAttachments,
   updateNoteDeadLinks,
   updateNotesDeadLinksBatch,
@@ -156,6 +176,7 @@ import { measureMediaDimensions } from './lib/mediaUtils';
 import {
   consumeStagedPwaShares,
   enqueueMediaBlob,
+  getLocalDesignDraft,
   listQueuedMediaForUser,
   removeQueuedMedia,
   removeQueuedMediaForNote,
@@ -164,6 +185,8 @@ import {
 import type {
   ActiveTab,
   AutoLockMinutes,
+  DesignDraftMeta,
+  DesignDraftPayload,
   NoteAttachment,
   Notepad,
   NotepadsViewMode,
@@ -179,6 +202,7 @@ type PendingDeleteTarget =
   | { type: 'notes'; notes: NoteItem[] }
   | { type: 'attachment'; note: NoteItem; attachment: NoteAttachment }
   | { type: 'notepad'; notepad: Notepad }
+  | { type: 'design'; design: DesignDraftMeta }
   | null;
 
 type PendingPinIntent =
@@ -228,6 +252,19 @@ function NoteyShell() {
   const [galleryIncludePrivate, setGalleryIncludePrivate] = useState(false);
   const [galleryPrivateNotes, setGalleryPrivateNotes] = useState<NoteItem[]>([]);
   const [galleryPrivateLoading, setGalleryPrivateLoading] = useState(false);
+
+  const [designDrafts, setDesignDrafts] = useState<DesignDraftMeta[]>([]);
+  const [designsLoading, setDesignsLoading] = useState(false);
+  const [designsBusyId, setDesignsBusyId] = useState<string | null>(null);
+  const [designPadOpen, setDesignPadOpen] = useState(false);
+  const [activeDesignPayload, setActiveDesignPayload] = useState<DesignDraftPayload | null>(null);
+  const [activeDesignMeta, setActiveDesignMeta] = useState<DesignDraftMeta | null>(null);
+  const [pendingPublishDesign, setPendingPublishDesign] = useState<{
+    payload: DesignDraftPayload;
+    meta: DesignDraftMeta;
+    file: File;
+  } | null>(null);
+  const [publishingDesignBusy, setPublishingDesignBusy] = useState(false);
 
   const [padsViewMode, setPadsViewMode] = useState<NotepadsViewMode>(() => {
     try {
@@ -286,6 +323,8 @@ function NoteyShell() {
   const [unlockedNotepadIds, setUnlockedNotepadIds] = useState<Set<string>>(() => new Set());
   const idleTimerRef = useRef<number | null>(null);
   const streamBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const designsBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const designPadBackHandlerRef = useRef<(() => boolean) | null>(null);
   const navHistoryRef = useRef<
     { tab: ActiveTab; notepadId: string; mobileShowStream: boolean }[]
   >([]);
@@ -547,6 +586,11 @@ function NoteyShell() {
         setUnlockedNotesCache([]);
         setGalleryIncludePrivate(false);
         setGalleryPrivateNotes([]);
+        setDesignDrafts([]);
+        setDesignPadOpen(false);
+        setActiveDesignPayload(null);
+        setActiveDesignMeta(null);
+        setPendingPublishDesign(null);
         setIsPrivateRevealed(false);
         setUnlockedNotepadIds(new Set());
         clearDrivePreviewCache();
@@ -710,8 +754,22 @@ function NoteyShell() {
         setPinModalOpen(false);
         return true;
       }
+      if (pendingPublishDesign) {
+        setPendingPublishDesign(null);
+        return true;
+      }
       if (moveTargetNotes.length > 0) {
         setMoveTargetNotes([]);
+        return true;
+      }
+      if (designPadOpen) {
+        if (designPadBackHandlerRef.current?.()) {
+          return true;
+        }
+        setDesignPadOpen(false);
+        return true;
+      }
+      if (designsBackHandlerRef.current?.()) {
         return true;
       }
       if (notepadEditorOpen) {
@@ -739,6 +797,11 @@ function NoteyShell() {
         setActiveTab(prev.tab);
         setActiveNotepadId(prev.notepadId);
         setMobileShowStream(prev.mobileShowStream);
+        return true;
+      }
+      if (activeTab === 'search' || activeTab === 'gallery') {
+        setActiveTab('notepads');
+        setMobileShowStream(false);
         return true;
       }
       if (activeTab !== 'holding') {
@@ -874,8 +937,13 @@ function NoteyShell() {
           }
         }
 
-        // Count queued offline items silently in the background.
+        // Count queued offline items & warm design drafts silently in the background.
         void refreshQueuedCount(uid);
+        void listDesignDrafts(uid)
+          .then((list) => {
+            if (!cancelled) setDesignDrafts(list);
+          })
+          .catch(() => {});
       } catch (err) {
         if (!cancelled && !hydratedFromCache) {
           showToast(err instanceof Error ? err.message : 'Could not load Notey.');
@@ -1063,6 +1131,25 @@ function NoteyShell() {
     }
   }, [user, activeTab, isPrivateRevealed, galleryIncludePrivate, loadGalleryPrivateNotes]);
 
+  const loadDesignDrafts = useCallback(async () => {
+    if (!user) return;
+    setDesignsLoading(true);
+    try {
+      const items = await listDesignDrafts(user.uid);
+      setDesignDrafts(items);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not load designs.');
+    } finally {
+      setDesignsLoading(false);
+    }
+  }, [user, showToast]);
+
+  useEffect(() => {
+    if (user && activeTab === 'designs') {
+      void loadDesignDrafts();
+    }
+  }, [user, activeTab, loadDesignDrafts]);
+
   const flushMediaQueue = useCallback(async () => {
     if (!user || !settings || !driveConnected || !isOnline || flushingQueue) return;
     setFlushingQueue(true);
@@ -1203,6 +1290,9 @@ function NoteyShell() {
           if (activeNotepadId === targetNotepadId) {
             setNotes((prev) => [...prev, ...createdItems]);
           }
+          if (unlockedStandardPadIds.includes(targetNotepadId)) {
+            setUnlockedNotesCache((prev) => [...createdItems.slice().reverse(), ...prev]);
+          }
           showToast(
             duplicateCount > 0
               ? `Split ${allLinks.length} links (${duplicateCount} flagged as duplicate${duplicateCount === 1 ? '' : 's'})`
@@ -1316,6 +1406,9 @@ function NoteyShell() {
       if (activeNotepadId === targetNotepadId) {
         setNotes((prev) => [...prev, created]);
       }
+      if (unlockedStandardPadIds.includes(targetNotepadId)) {
+        setUnlockedNotesCache((prev) => [created, ...prev]);
+      }
       await refreshQueuedCount(user.uid);
       if (attachments.some((a) => a.syncStatus === 'queued')) {
         showToast(
@@ -1326,6 +1419,7 @@ function NoteyShell() {
       } else if (isSingleDup) {
         showToast('Saved — flagged as duplicate');
       }
+      return created;
     },
     [
       user,
@@ -1335,6 +1429,7 @@ function NoteyShell() {
       activeNotepadId,
       notes,
       autoSplitLinks,
+      unlockedStandardPadIds,
       refreshQueuedCount,
       showToast,
     ]
@@ -2489,6 +2584,20 @@ function NoteyShell() {
         setActiveTab('holding');
         await refreshQueuedCount(user.uid);
         showToast(`Deleted "${pad.name}"`);
+      } else if (confirmDelete.type === 'design') {
+        const target = confirmDelete.design;
+        await deleteDesignDraftAll({
+          uid: user.uid,
+          meta: target,
+          driveConnected,
+        });
+        setDesignDrafts((prev) => prev.filter((d) => d.id !== target.id));
+        if (activeDesignMeta?.id === target.id) {
+          setActiveDesignMeta(null);
+          setActiveDesignPayload(null);
+          setDesignPadOpen(false);
+        }
+        showToast(`Deleted "${target.title}"`);
       }
       setConfirmDelete(null);
     } catch (err) {
@@ -2501,6 +2610,319 @@ function NoteyShell() {
       setDeletingBusy(false);
     }
   };
+
+  const handleCreateNewDesign = useCallback(
+    (opts: {
+      title: string;
+      artboardWidth: 1920 | 1280;
+      artboardHeight: 1280 | 1600;
+      preset: DesignStarterPreset;
+    }) => {
+      if (!user) return;
+      const isDarkDoc = document.documentElement.classList.contains('dark');
+      const payload = createEmptyDesignPayload({
+        ownerUid: user.uid,
+        title: opts.title,
+        artboardWidth: opts.artboardWidth,
+        artboardHeight: opts.artboardHeight,
+        preset: opts.preset,
+        paperTone: isDarkDoc ? 'dark' : 'light',
+      });
+      setActiveDesignMeta(null);
+      setActiveDesignPayload(payload);
+      setDesignPadOpen(true);
+    },
+    [user]
+  );
+
+  const handleResumeDesign = useCallback(
+    async (meta: DesignDraftMeta) => {
+      if (!user) return;
+      setDesignsBusyId(meta.id);
+      try {
+        const hydrated = await hydrateDesignDraftPayload({
+          meta,
+          driveConnected,
+          isOnline,
+        });
+        const payload =
+          hydrated ||
+          createEmptyDesignPayload({
+            id: meta.id,
+            ownerUid: user.uid,
+            title: meta.title,
+            artboardWidth: meta.artboardWidth,
+            artboardHeight: meta.artboardHeight,
+            preset: 'blank',
+          });
+        setActiveDesignMeta(meta);
+        setActiveDesignPayload({
+          ...payload,
+          title: meta.title,
+        });
+        setDesignPadOpen(true);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not open design draft.');
+      } finally {
+        setDesignsBusyId(null);
+      }
+    },
+    [user, driveConnected, isOnline, showToast]
+  );
+
+  const handleSaveDesignDraft = useCallback(
+    async (payload: DesignDraftPayload, previewBlob: Blob) => {
+      if (!user || !settings) return;
+      const existingMeta =
+        designDrafts.find((d) => d.id === payload.id) ||
+        (activeDesignMeta?.id === payload.id ? activeDesignMeta : null);
+
+      const { meta: savedMeta, syncedToDrive } = await saveDesignDraftAll({
+        uid: user.uid,
+        payload,
+        previewBlob,
+        existingMeta,
+        driveConnected,
+        isOnline,
+        driveFolderId: settings.driveFolderId,
+        onDriveFolderResolved: (folderId) => {
+          void updateVaultDriveFolderId(user.uid, folderId);
+          setSettings((prev) => (prev ? { ...prev, driveFolderId: folderId } : prev));
+        },
+      });
+
+      setActiveDesignMeta(savedMeta);
+      setActiveDesignPayload(payload);
+      setDesignDrafts((prev) => {
+        const rest = prev.filter((d) => d.id !== savedMeta.id);
+        return [savedMeta, ...rest];
+      });
+      if (!syncedToDrive && !driveConnected) {
+        showToast('Draft saved locally — connect Drive to sync across devices');
+      }
+    },
+    [user, settings, designDrafts, activeDesignMeta, driveConnected, isOnline, showToast]
+  );
+
+  const handlePublishDesignFromPad = useCallback(
+    async (payload: DesignDraftPayload, exportedPngFile: File) => {
+      if (!user || !settings) return;
+      const existingMeta =
+        designDrafts.find((d) => d.id === payload.id) ||
+        (activeDesignMeta?.id === payload.id ? activeDesignMeta : null);
+
+      const { meta: savedMeta } = await saveDesignDraftAll({
+        uid: user.uid,
+        payload,
+        previewBlob: exportedPngFile,
+        existingMeta,
+        driveConnected,
+        isOnline,
+        driveFolderId: settings.driveFolderId,
+        onDriveFolderResolved: (folderId) => {
+          void updateVaultDriveFolderId(user.uid, folderId);
+          setSettings((prev) => (prev ? { ...prev, driveFolderId: folderId } : prev));
+        },
+      });
+
+      setActiveDesignMeta(savedMeta);
+      setActiveDesignPayload(payload);
+      setDesignDrafts((prev) => {
+        const rest = prev.filter((d) => d.id !== savedMeta.id);
+        return [savedMeta, ...rest];
+      });
+      setPendingPublishDesign({ payload, meta: savedMeta, file: exportedPngFile });
+    },
+    [user, settings, designDrafts, activeDesignMeta, driveConnected, isOnline]
+  );
+
+  const handlePublishDesignFromList = useCallback(
+    async (meta: DesignDraftMeta) => {
+      if (!user) return;
+      setDesignsBusyId(meta.id);
+      try {
+        const localRecord = await getLocalDesignDraft(meta.id);
+        let previewBlob: Blob | null = localRecord?.previewBlob || null;
+        if (!previewBlob && driveConnected && isOnline && meta.drivePreviewFileId) {
+          previewBlob = await fetchDriveFileBlob(meta.drivePreviewFileId).catch(() => null);
+        }
+        const hydrated =
+          localRecord?.payload ||
+          (await hydrateDesignDraftPayload({ meta, driveConnected, isOnline }));
+
+        if (!previewBlob) {
+          const payloadToOpen =
+            hydrated ||
+            createEmptyDesignPayload({
+              id: meta.id,
+              ownerUid: user.uid,
+              title: meta.title,
+              artboardWidth: meta.artboardWidth,
+              artboardHeight: meta.artboardHeight,
+              preset: 'blank',
+            });
+          setActiveDesignMeta(meta);
+          setActiveDesignPayload({ ...payloadToOpen, title: meta.title });
+          setDesignPadOpen(true);
+          showToast('Tap Send in the drawing toolbar to export and choose a notebook');
+          return;
+        }
+
+        const safeSlug =
+          (meta.title || 'design')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+            .slice(0, 40) || 'design';
+        const file = new File([previewBlob], `${safeSlug}.png`, { type: 'image/png' });
+        const payload =
+          hydrated ||
+          createEmptyDesignPayload({
+            id: meta.id,
+            ownerUid: user.uid,
+            title: meta.title,
+            artboardWidth: meta.artboardWidth,
+            artboardHeight: meta.artboardHeight,
+            preset: 'blank',
+          });
+        setPendingPublishDesign({ payload, meta, file });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not prepare design for notebook.');
+      } finally {
+        setDesignsBusyId(null);
+      }
+    },
+    [user, driveConnected, isOnline, showToast]
+  );
+
+  const handleConfirmPublishToNotepad = useCallback(
+    async (targetNotepadId: string) => {
+      if (!user || !pendingPublishDesign || publishingDesignBusy) return;
+      const targetPad = notepadsById[targetNotepadId];
+      if (!targetPad) return;
+
+      setPublishingDesignBusy(true);
+      try {
+        const { payload, meta, file } = pendingPublishDesign;
+        const summary = buildPublishedDesignSummary({
+          title: payload.title || meta.title,
+          buildNotes: payload.buildNotes ?? meta.buildNotes,
+          artboardWidth: payload.artboardWidth,
+          artboardHeight: payload.artboardHeight,
+          layerNames: payload.layers.map((l) => l.name),
+        });
+
+        const createdNote = await sendNoteToPad(targetNotepadId, summary, [file], 'composer');
+        const publishedAt = Date.now();
+        await updateDesignDraftMeta(user.uid, meta.id, {
+          status: 'published',
+          publishedNotepadId: targetPad.id,
+          publishedNotepadName: targetPad.name,
+          publishedNoteId: createdNote?.id || '',
+          publishedAt,
+        });
+
+        const updatedMeta: DesignDraftMeta = {
+          ...meta,
+          status: 'published',
+          publishedNotepadId: targetPad.id,
+          publishedNotepadName: targetPad.name,
+          publishedNoteId: createdNote?.id || meta.publishedNoteId,
+          publishedAt,
+          updatedAt: publishedAt,
+        };
+        setDesignDrafts((prev) => [updatedMeta, ...prev.filter((d) => d.id !== meta.id)]);
+        setActiveDesignMeta((curr) => (curr?.id === meta.id ? updatedMeta : curr));
+        if (
+          createdNote &&
+          (targetPad.isSystemHolding || targetPad.privacyMode === 'standard')
+        ) {
+          setUnlockedNotesCache((prev) => [createdNote, ...prev]);
+        } else if (createdNote && isPrivateRevealed) {
+          setGalleryPrivateNotes((prev) => [createdNote, ...prev]);
+        }
+
+        setPendingPublishDesign(null);
+        setDesignPadOpen(false);
+        showToast(`Sent "${meta.title}" to ${targetPad.name}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not publish design to notebook.');
+      } finally {
+        setPublishingDesignBusy(false);
+      }
+    },
+    [
+      user,
+      pendingPublishDesign,
+      publishingDesignBusy,
+      notepadsById,
+      sendNoteToPad,
+      isPrivateRevealed,
+      showToast,
+    ]
+  );
+
+  const handleRenameDesign = useCallback(
+    async (meta: DesignDraftMeta, nextTitle: string) => {
+      if (!user) return;
+      await renameDesignDraftMeta(user.uid, meta.id, nextTitle);
+      const local = await getLocalDesignDraft(meta.id).catch(() => undefined);
+      if (local?.payload) {
+        const updatedPayload: DesignDraftPayload = {
+          ...local.payload,
+          title: nextTitle,
+          updatedAt: Date.now(),
+        };
+        await saveDesignDraftAll({
+          uid: user.uid,
+          payload: updatedPayload,
+          previewBlob: local.previewBlob || new Blob([], { type: 'image/png' }),
+          existingMeta: { ...meta, title: nextTitle },
+          driveConnected,
+          isOnline,
+          driveFolderId: settings?.driveFolderId,
+        }).catch(() => {});
+      }
+      setDesignDrafts((prev) =>
+        prev.map((d) =>
+          d.id === meta.id ? { ...d, title: nextTitle, updatedAt: Date.now() } : d
+        )
+      );
+      if (activeDesignMeta?.id === meta.id) {
+        setActiveDesignMeta((curr) => (curr ? { ...curr, title: nextTitle } : curr));
+        setActiveDesignPayload((curr) => (curr ? { ...curr, title: nextTitle } : curr));
+      }
+      showToast('Design renamed');
+    },
+    [user, driveConnected, isOnline, settings?.driveFolderId, activeDesignMeta?.id, showToast]
+  );
+
+  const handleDuplicateDesign = useCallback(
+    async (meta: DesignDraftMeta) => {
+      if (!user || !settings) return;
+      setDesignsBusyId(meta.id);
+      try {
+        const duplicated = await duplicateDesignDraftAll({
+          uid: user.uid,
+          sourceMeta: meta,
+          driveConnected,
+          isOnline,
+          driveFolderId: settings.driveFolderId,
+          onDriveFolderResolved: (folderId) => {
+            void updateVaultDriveFolderId(user.uid, folderId);
+            setSettings((prev) => (prev ? { ...prev, driveFolderId: folderId } : prev));
+          },
+        });
+        setDesignDrafts((prev) => [duplicated, ...prev]);
+        showToast(`Duplicated "${meta.title}"`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not duplicate design.');
+      } finally {
+        setDesignsBusyId(null);
+      }
+    },
+    [user, settings, driveConnected, isOnline, showToast]
+  );
 
   const handleLoadMoreNotes = async () => {
     if (!user || !activeNotepad || !notesCursor || loadingMoreNotes) return;
@@ -2598,6 +3020,14 @@ function NoteyShell() {
         label: 'Delete file',
       };
     }
+    if (confirmDelete.type === 'design') {
+      return {
+        title: `Delete "${confirmDelete.design.title}"?`,
+        description:
+          'This removes the design draft and its saved drawing files from this device and Google Drive (when connected). Any copy already sent to a notebook stays intact.',
+        label: 'Delete design',
+      };
+    }
     return {
       title: `Delete "${confirmDelete.notepad.name}"?`,
       description:
@@ -2637,16 +3067,14 @@ function NoteyShell() {
             <div className="h-10 rounded-xl bg-[#203151]/10 dark:bg-white/10" />
             <div className="h-10 rounded-xl bg-[#EFE9DC]/60 dark:bg-white/5" />
             <div className="h-10 rounded-xl bg-[#EFE9DC]/60 dark:bg-white/5" />
-            <div className="h-10 rounded-xl bg-[#EFE9DC]/60 dark:bg-white/5" />
           </div>
           <div className="p-3 space-y-2.5">
             <div className="h-11 rounded-xl bg-[#EFE9DC]/50 dark:bg-white/5" />
             <div className="h-11 rounded-xl bg-[#EFE9DC]/40 dark:bg-white/5" />
           </div>
         </aside>
-        <div className="md:hidden shrink-0 h-12 bg-[#FFFDF9]/95 dark:bg-[#1E1E1E]/95 border-b border-[#203151]/10 dark:border-white/10 grid grid-cols-5">
+        <div className="md:hidden shrink-0 h-12 bg-[#FFFDF9]/95 dark:bg-[#1E1E1E]/95 border-b border-[#203151]/10 dark:border-white/10 grid grid-cols-4">
           <div className="m-2 rounded-lg bg-[#203151]/10 dark:bg-white/10" />
-          <div className="m-2 rounded-lg bg-[#EFE9DC]/60 dark:bg-white/5" />
           <div className="m-2 rounded-lg bg-[#EFE9DC]/60 dark:bg-white/5" />
           <div className="m-2 rounded-lg bg-[#EFE9DC]/60 dark:bg-white/5" />
           <div className="m-2 rounded-lg bg-[#EFE9DC]/60 dark:bg-white/5" />
@@ -2667,8 +3095,7 @@ function NoteyShell() {
   const navItems: readonly { id: ActiveTab; label: string; Icon: typeof Inbox }[] = [
     { id: 'holding', label: 'Holding', Icon: Inbox },
     { id: 'notepads', label: 'Notepads', Icon: FolderKanban },
-    { id: 'gallery', label: 'Media', Icon: Images },
-    { id: 'search', label: 'Search', Icon: Search },
+    { id: 'designs', label: 'Designs', Icon: Compass },
   ];
 
   const renderPadGlyph = (pad: Notepad) =>
@@ -2706,8 +3133,7 @@ function NoteyShell() {
           {(
             [
               { id: 'holding', label: 'Holding Area', Icon: Inbox },
-              { id: 'gallery', label: 'Media', Icon: Images },
-              { id: 'search', label: 'Overall Search', Icon: Search },
+              { id: 'designs', label: 'Designs', Icon: Compass },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = activeTab === id && !settingsOpen;
@@ -2749,16 +3175,44 @@ function NoteyShell() {
 
         {/* Sidebar Notepads List */}
         <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
-          <div className="px-2 pt-0.5 flex items-center justify-between gap-2">
+          <div className="px-2 pt-0.5 flex items-center justify-between gap-1.5">
             <div className="flex items-baseline gap-1.5 min-w-0">
-              <span className="text-xs font-semibold text-[#203151]/60 dark:text-[#F4F0E8]/60">
+              <span className="text-xs font-semibold text-[#203151]/60 dark:text-[#F4F0E8]/60 truncate">
                 Notepads
               </span>
-              <span className="text-xs text-[#203151]/45 dark:text-[#F4F0E8]/45 tabular-nums">
+              <span className="text-xs text-[#203151]/45 dark:text-[#F4F0E8]/45 tabular-nums shrink-0">
                 {visibleNotepads.length}
               </span>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSelectTab('search')}
+                aria-label="Search Holding Area and notepads"
+                title="Search Holding Area and notepads"
+                aria-pressed={activeTab === 'search' && !settingsOpen}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                  activeTab === 'search' && !settingsOpen
+                    ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#121212]'
+                    : 'text-[#203151]/75 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                }`}
+              >
+                <Search className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectTab('gallery')}
+                aria-label="Media gallery"
+                title="Media gallery"
+                aria-pressed={activeTab === 'gallery' && !settingsOpen}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                  activeTab === 'gallery' && !settingsOpen
+                    ? 'bg-[#203151] text-[#FFFDF9] dark:bg-[#FFCB15] dark:text-[#121212]'
+                    : 'text-[#203151]/75 dark:text-[#F4F0E8]/80 hover:bg-[#EFE9DC] dark:hover:bg-white/10'
+                }`}
+              >
+                <Images className="w-3.5 h-3.5" />
+              </button>
               <div
                 role="group"
                 aria-label="Notepads layout"
@@ -2800,7 +3254,7 @@ function NoteyShell() {
                 }}
                 aria-label="New notepad"
                 title="New notepad"
-                className="w-8 h-8 rounded-xl flex items-center justify-center text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-[#203151]/80 dark:text-[#F4F0E8]/85 hover:bg-[#EFE9DC] dark:hover:bg-white/10 transition-colors"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -2964,10 +3418,13 @@ function NoteyShell() {
       <header className="md:hidden shrink-0 z-30 bg-[#FFFDF9]/95 dark:bg-[#1E1E1E]/95 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10 flex items-stretch">
         <nav
           aria-label="Primary navigation"
-          className="flex-1 min-w-0 grid grid-cols-5"
+          className="flex-1 min-w-0 grid grid-cols-4"
         >
           {navItems.map(({ id, label, Icon }) => {
-            const active = activeTab === id && !settingsOpen;
+            const active =
+              (id === 'notepads'
+                ? activeTab === 'notepads' || activeTab === 'search' || activeTab === 'gallery'
+                : activeTab === id) && !settingsOpen;
             const isHolding = id === 'holding';
             return (
               <button
@@ -3033,6 +3490,33 @@ function NoteyShell() {
           </div>
         )}
 
+        {activeTab === 'designs' && (
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-sm opacity-60">
+                Loading designs…
+              </div>
+            }
+          >
+            <DesignsView
+              drafts={designDrafts}
+              loading={designsLoading}
+              driveConnected={driveConnected}
+              driveReconnecting={driveState === 'reconnecting'}
+              busyDraftId={designsBusyId}
+              backHandlerRef={designsBackHandlerRef}
+              onRefresh={() => void loadDesignDrafts()}
+              onConnectDrive={() => void handleConnectDrive()}
+              onCreateDesign={handleCreateNewDesign}
+              onResumeDesign={(meta) => void handleResumeDesign(meta)}
+              onSendToNotebook={(meta) => void handlePublishDesignFromList(meta)}
+              onRenameDesign={handleRenameDesign}
+              onDuplicateDesign={(meta) => void handleDuplicateDesign(meta)}
+              onDeleteDesign={(meta) => setConfirmDelete({ type: 'design', design: meta })}
+            />
+          </Suspense>
+        )}
+
         {activeTab === 'gallery' && (
           <Suspense
             fallback={
@@ -3058,6 +3542,10 @@ function NoteyShell() {
               }}
               onConnectDrive={() => void handleConnectDrive()}
               onOpenAttachment={(note, attachment) => setViewerTarget({ note, attachment })}
+              onBack={() => {
+                setActiveTab('notepads');
+                setMobileShowStream(false);
+              }}
             />
           </Suspense>
         )}
@@ -3080,6 +3568,10 @@ function NoteyShell() {
                 const pad = notepadsById[note.notepadId];
                 if (pad) selectNotepad(pad);
               }}
+              onBack={() => {
+                setActiveTab('notepads');
+                setMobileShowStream(false);
+              }}
             />
           </Suspense>
         )}
@@ -3087,14 +3579,32 @@ function NoteyShell() {
         {showMobileNotepadsBrowser && (
           <div className="md:hidden flex flex-col h-full bg-[#F7F3EB] dark:bg-[#121212]">
             <div className="shrink-0 bg-[#FFFDF9]/85 dark:bg-[#1E1E1E]/85 backdrop-blur-md border-b border-[#203151]/10 dark:border-white/10">
-              <div className="h-[52px] px-4 flex items-center justify-between gap-3">
-                <div className="flex items-baseline gap-2 min-w-0">
+              <div className="h-[52px] px-3 sm:px-4 flex items-center justify-between gap-2">
+                <div className="flex items-baseline gap-1.5 min-w-0">
                   <h1 className="text-[15px] font-semibold truncate">Notepads</h1>
                   <span className="text-xs text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums shrink-0">
                     {visibleNotepads.length}
                   </span>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('search')}
+                    aria-label="Search Holding Area and notepads"
+                    title="Search Holding Area and notepads"
+                    className="w-9 h-9 rounded-xl bg-[#EFE9DC]/80 dark:bg-[#121212] text-[#203151]/80 dark:text-[#F4F0E8]/85 flex items-center justify-center hover:bg-[#E4DCCB] dark:hover:bg-white/10 transition-colors"
+                  >
+                    <Search className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('gallery')}
+                    aria-label="Media gallery"
+                    title="Media gallery"
+                    className="w-9 h-9 rounded-xl bg-[#EFE9DC]/80 dark:bg-[#121212] text-[#203151]/80 dark:text-[#F4F0E8]/85 flex items-center justify-center hover:bg-[#E4DCCB] dark:hover:bg-white/10 transition-colors"
+                  >
+                    <Images className="w-4 h-4" />
+                  </button>
                   <div
                     role="group"
                     aria-label="Notepads layout"
@@ -3134,7 +3644,7 @@ function NoteyShell() {
                       setNotepadEditorDefaultType('standard');
                       setNotepadEditorOpen(true);
                     }}
-                    className="h-9 px-3.5 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap hover:opacity-90 transition-opacity"
+                    className="h-9 px-3 sm:px-3.5 rounded-xl bg-[#203151] dark:bg-[#FFCB15] text-[#FFFDF9] dark:text-[#121212] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap hover:opacity-90 transition-opacity"
                   >
                     <Plus className="w-4 h-4 shrink-0" />
                     <span>New</span>
@@ -3339,7 +3849,9 @@ function NoteyShell() {
               setConfirmDelete({ type: 'notepad', notepad: activeNotepad })
             }
             onLoadMore={() => void handleLoadMoreNotes()}
-            onSendNote={(text, files) => sendNoteToPad(activeNotepad.id, text, files, 'composer')}
+            onSendNote={async (text, files) => {
+              await sendNoteToPad(activeNotepad.id, text, files, 'composer');
+            }}
             onSaveEditNote={async (noteId, text) => {
               const existingNote = notes.find((n) => n.id === noteId);
               if (existingNote && existingNote.text === text) return;
@@ -3509,6 +4021,42 @@ function NoteyShell() {
               setNotepadEditorOpen(false);
               setEditingNotepad(null);
               setNotepadEditorDefaultType('standard');
+            }}
+          />
+        </Suspense>
+      )}
+
+      {designPadOpen && activeDesignPayload && (
+        <Suspense fallback={null}>
+          <DrawingPadModal
+            open={designPadOpen}
+            mode="design"
+            notepadName="Designs"
+            initialDraft={activeDesignPayload}
+            backHandlerRef={designPadBackHandlerRef}
+            onSaveDraft={handleSaveDesignDraft}
+            onPublishDesign={handlePublishDesignFromPad}
+            onClose={() => setDesignPadOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {Boolean(pendingPublishDesign) && (
+        <Suspense fallback={null}>
+          <MoveSheet
+            open={Boolean(pendingPublishDesign)}
+            mode="publish_design"
+            noteLabel={pendingPublishDesign?.meta.title || 'Design'}
+            currentNotepadId=""
+            notepads={notepads}
+            isPrivateRevealed={isPrivateRevealed}
+            hasPinConfigured={hasPinConfigured}
+            busy={publishingDesignBusy}
+            zIndexClass="z-[90]"
+            onMove={(padId) => void handleConfirmPublishToNotepad(padId)}
+            onRequestRevealPin={openRevealPinPrompt}
+            onClose={() => {
+              if (!publishingDesignBusy) setPendingPublishDesign(null);
             }}
           />
         </Suspense>

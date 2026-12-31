@@ -1,7 +1,7 @@
 import { EyeOff, History, Inbox, Lock, Plus, X } from 'lucide-react';
 import type { Notepad } from '../types/notey';
 
-export type PadPickerMode = 'move' | 'move_to_standard' | 'copy_to_draft';
+export type PadPickerMode = 'move' | 'move_to_standard' | 'copy_to_draft' | 'publish_design';
 
 interface MoveSheetProps {
   open: boolean;
@@ -12,6 +12,7 @@ interface MoveSheetProps {
   isPrivateRevealed: boolean;
   hasPinConfigured: boolean;
   busy?: boolean;
+  zIndexClass?: string;
   onMove: (targetNotepadId: string) => void;
   onCreateDraftPad?: () => void;
   onRequestRevealPin: () => void;
@@ -26,6 +27,7 @@ export function MoveSheet({
   notepads,
   isPrivateRevealed,
   busy = false,
+  zIndexClass = 'z-50',
   onMove,
   onCreateDraftPad,
   onClose,
@@ -34,9 +36,10 @@ export function MoveSheet({
 
   const isStandardDestinationMode = mode === 'move_to_standard';
   const isCopyToDraftMode = mode === 'copy_to_draft';
+  const isPublishDesignMode = mode === 'publish_design';
 
   const standardPads = notepads.filter((p) => {
-    if (p.id === currentNotepadId) return false;
+    if (!isPublishDesignMode && p.id === currentNotepadId) return false;
     if (isCopyToDraftMode) {
       return Boolean(p.keepRevisionHistory) && (p.privacyMode === 'standard' || p.isSystemHolding);
     }
@@ -50,7 +53,7 @@ export function MoveSheet({
     isStandardDestinationMode
       ? []
       : notepads.filter((p) => {
-          if (p.id === currentNotepadId) return false;
+          if (!isPublishDesignMode && p.id === currentNotepadId) return false;
           if (isCopyToDraftMode) {
             return Boolean(p.keepRevisionHistory) && p.privacyMode === 'locked';
           }
@@ -61,7 +64,7 @@ export function MoveSheet({
     isStandardDestinationMode
       ? []
       : notepads.filter((p) => {
-          if (p.id === currentNotepadId) return false;
+          if (!isPublishDesignMode && p.id === currentNotepadId) return false;
           if (isCopyToDraftMode) {
             return Boolean(p.keepRevisionHistory) && p.privacyMode === 'hidden';
           }
@@ -78,13 +81,15 @@ export function MoveSheet({
       ? 'Move to Standard pad'
       : mode === 'copy_to_draft'
         ? 'Copy to Draft pad'
-        : 'Move to notepad';
+        : mode === 'publish_design'
+          ? 'Send design to notebook'
+          : 'Move to notepad';
 
   const standardLabel = isCopyToDraftMode ? 'Draft pads' : 'Standard';
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px] sm:p-4 animate-fade-in"
+      className={`fixed inset-0 ${zIndexClass} flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px] sm:p-4 animate-fade-in`}
       role="dialog"
       aria-modal="true"
       onClick={onClose}

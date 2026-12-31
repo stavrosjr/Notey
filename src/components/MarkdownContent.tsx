@@ -10,8 +10,11 @@ interface MarkdownContentProps {
   note?: NoteItem;
 }
 
-const INLINE_TOKEN_RE =
-  /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(\*\*([^*\n]+)\*\*|__([^_\n]+)__)|(~~([^~\n]+)~~)|(\*([^*\n]+)\*|_([^_\n]+)_)/g;
+const INLINE_TOKEN_PATTERN =
+  /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(\*\*([^*\n]+)\*\*|__([^_\n]+)__)|(~~([^~\n]+)~~)|(\*([^*\n]+)\*|_([^_\n]+)_)/
+    .source;
+
+const MAX_INLINE_DEPTH = 8;
 
 function renderLinkifiedText(raw: string, keyPrefix: string, note?: NoteItem): ReactNode[] {
   const segments = tokenizeTextWithLinks(raw);
@@ -38,14 +41,30 @@ function renderLinkifiedText(raw: string, keyPrefix: string, note?: NoteItem): R
   });
 }
 
-function renderInlineMarkdown(input: string, keyPrefix: string, note?: NoteItem): ReactNode[] {
+function renderInlineMarkdown(
+  input: string,
+  keyPrefix: string,
+  note?: NoteItem,
+  depth = 0
+): ReactNode[] {
+  if (!input) return [];
+  if (depth >= MAX_INLINE_DEPTH) {
+    return renderLinkifiedText(input, `${keyPrefix}-cap`, note);
+  }
+
   const nodes: ReactNode[] = [];
+  const regex = new RegExp(INLINE_TOKEN_PATTERN, 'g');
   let lastIndex = 0;
   let tokenIdx = 0;
-  INLINE_TOKEN_RE.lastIndex = 0;
 
   let match: RegExpExecArray | null;
-  while ((match = INLINE_TOKEN_RE.exec(input)) !== null) {
+  while ((match = regex.exec(input)) !== null) {
+    if (match[0].length === 0) {
+      regex.lastIndex = match.index + 1;
+      continue;
+    }
+
+    const matchEnd = regex.lastIndex;
     if (match.index > lastIndex) {
       nodes.push(
         ...renderLinkifiedText(
@@ -95,26 +114,26 @@ function renderInlineMarkdown(input: string, keyPrefix: string, note?: NoteItem)
       const inner = match[6] ?? match[7] ?? '';
       nodes.push(
         <strong key={key} className="font-semibold">
-          {renderInlineMarkdown(inner, key, note)}
+          {renderInlineMarkdown(inner, key, note, depth + 1)}
         </strong>
       );
     } else if (match[8]) {
       const inner = match[9] ?? '';
       nodes.push(
         <del key={key} className="line-through opacity-75">
-          {renderInlineMarkdown(inner, key, note)}
+          {renderInlineMarkdown(inner, key, note, depth + 1)}
         </del>
       );
     } else if (match[10]) {
       const inner = match[11] ?? match[12] ?? '';
       nodes.push(
         <em key={key} className="italic">
-          {renderInlineMarkdown(inner, key, note)}
+          {renderInlineMarkdown(inner, key, note, depth + 1)}
         </em>
       );
     }
 
-    lastIndex = INLINE_TOKEN_RE.lastIndex;
+    lastIndex = matchEnd;
     tokenIdx += 1;
   }
 
