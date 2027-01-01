@@ -10,14 +10,17 @@ import {
   FolderInput,
   Globe,
   History,
+  Layers,
   Link2Off,
   Lock,
   MoreVertical,
   Palette,
   Paperclip,
   Pin,
+  Plus,
   Search,
   Send,
+  Settings2,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -36,17 +39,19 @@ import {
   isStandaloneLinkNote,
   toSafeHref,
 } from '../lib/links';
-import {
-  applyMarkdownFormat,
-  isCursorInsideCodeFence,
-  type MarkdownAction,
-} from '../lib/markdown';
 import { getNotepadThemeStyle } from '../lib/notepadColors';
-import type { NoteAttachment, Notepad, NoteItem, NoteRevision, PrivacyMode } from '../types/notey';
+import type {
+  NoteAttachment,
+  Notepad,
+  NotepadSection,
+  NoteItem,
+  NoteRevision,
+  PrivacyMode,
+} from '../types/notey';
 import { AttachmentCard } from './AttachmentCard';
 import type { CleanupMode } from './LinkCleanupModal';
 import { MarkdownContent } from './MarkdownContent';
-import { MarkdownToolbar } from './MarkdownToolbar';
+import type { WysiwygNoteEditorHandle } from './WysiwygNoteEditor';
 
 const LinkCleanupModal = lazy(() =>
   import('./LinkCleanupModal').then((m) => ({ default: m.LinkCleanupModal }))
@@ -59,6 +64,12 @@ const RichNoteEditorModal = lazy(() =>
 );
 const DrawingPadModal = lazy(() =>
   import('./DrawingPadModal').then((m) => ({ default: m.DrawingPadModal }))
+);
+const SectionsModal = lazy(() =>
+  import('./SectionsModal').then((m) => ({ default: m.SectionsModal }))
+);
+const WysiwygNoteEditor = lazy(() =>
+  import('./WysiwygNoteEditor').then((m) => ({ default: m.WysiwygNoteEditor }))
 );
 
 interface NotepadStreamProps {
@@ -79,8 +90,13 @@ interface NotepadStreamProps {
   onEditNotepad: () => void;
   onChangePrivacyMode: (mode: PrivacyMode) => void;
   onRequestDeleteNotepad: () => void;
+  onRequestMergeIntoNotepad?: () => void;
+  activeSectionId: string | null;
+  onSelectSection: (sectionId: string | null) => void;
+  onSaveSections: (nextSections: NotepadSection[], deletedSectionId?: string) => Promise<void>;
+  onPromoteSection?: (section: NotepadSection) => Promise<void>;
   onLoadMore: () => void;
-  onSendNote: (text: string, files: File[]) => Promise<void>;
+  onSendNote: (text: string, files: File[], sectionId?: string) => Promise<void>;
   onSaveEditNote: (noteId: string, text: string) => Promise<void>;
   onRestoreNoteRevision: (note: NoteItem, revision: NoteRevision) => Promise<void>;
   onTogglePinNote: (note: NoteItem) => void;
@@ -135,6 +151,11 @@ export function NotepadStream({
   onEditNotepad,
   onChangePrivacyMode,
   onRequestDeleteNotepad,
+  onRequestMergeIntoNotepad,
+  activeSectionId,
+  onSelectSection,
+  onSaveSections,
+  onPromoteSection,
   onLoadMore,
   onSendNote,
   onSaveEditNote,
@@ -173,10 +194,12 @@ export function NotepadStream({
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [historyNoteId, setHistoryNoteId] = useState<string | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
+  const [sectionsModalOpen, setSectionsModalOpen] = useState(false);
+  const [sectionsModalMode, setSectionsModalMode] = useState<'manage' | 'add'>('manage');
+  const [sectionsBusy, setSectionsBusy] = useState(false);
 
   // Rich editing & expandable composer state
   const [composerExpanded, setComposerExpanded] = useState(false);
-  const [composerLangMenuOpen, setComposerLangMenuOpen] = useState(false);
   const [richEditorOpen, setRichEditorOpen] = useState(false);
   const [richEditorMode, setRichEditorMode] = useState<'new' | 'edit'>('new');
   const [richEditorNoteId, setRichEditorNoteId] = useState<string | null>(null);
@@ -186,6 +209,8 @@ export function NotepadStream({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerEditorRef = useRef<WysiwygNoteEditorHandle | null>(null);
+  const composerClosePopoversRef = useRef<(() => boolean) | null>(null);
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
   const privacyMenuRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -196,9 +221,10 @@ export function NotepadStream({
     setCleanupModalOpen(false);
     setPrivacyMenuOpen(false);
     setMoreMenuOpen(false);
-    setComposerLangMenuOpen(false);
+    composerClosePopoversRef.current?.();
     setRichEditorOpen(false);
     setDrawingOpen(false);
+    setSectionsModalOpen(false);
     setHistoryNoteId(null);
   }, [notepad.id, defaultLinkViewMode]);
 
@@ -206,6 +232,10 @@ export function NotepadStream({
   useEffect(() => {
     if (!backHandlerRef) return;
     backHandlerRef.current = () => {
+      if (sectionsModalOpen) {
+        if (!sectionsBusy) setSectionsModalOpen(false);
+        return true;
+      }
       if (historyNoteId) {
         if (!historyBusy) setHistoryNoteId(null);
         return true;
@@ -214,11 +244,12 @@ export function NotepadStream({
         if (!cleanupBusy) setCleanupModalOpen(false);
         return true;
       }
-      if (composerLangMenuOpen) {
-        setComposerLangMenuOpen(false);
+      if (composerClosePopoversRef.current?.()) {
         return true;
       }
       if (composerExpanded) {
+        const latest = composerEditorRef.current?.getMarkdown();
+        if (typeof latest === 'string') setDraftText(latest);
         setComposerExpanded(false);
         return true;
       }
@@ -237,11 +268,12 @@ export function NotepadStream({
     };
   }, [
     backHandlerRef,
+    sectionsModalOpen,
+    sectionsBusy,
     historyNoteId,
     historyBusy,
     cleanupModalOpen,
     cleanupBusy,
-    composerLangMenuOpen,
     composerExpanded,
     moreMenuOpen,
     privacyMenuOpen,
@@ -288,18 +320,52 @@ export function NotepadStream({
   const isLockedAndSealed =
     (notepad.privacyMode === 'locked' || notepad.privacyMode === 'hidden') && !isUnlocked;
 
+  const sections = useMemo(
+    () => (notepad.isSystemHolding ? [] : notepad.sections || []),
+    [notepad.isSystemHolding, notepad.sections]
+  );
+
+  const sectionsById = useMemo(() => {
+    const map: Record<string, NotepadSection> = {};
+    for (const s of sections) map[s.id] = s;
+    return map;
+  }, [sections]);
+
+  const activeSection = useMemo(
+    () => (activeSectionId ? sectionsById[activeSectionId] || null : null),
+    [activeSectionId, sectionsById]
+  );
+
+  const noteCountsBySectionId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const n of notes) {
+      if (n.sectionId) {
+        counts[n.sectionId] = (counts[n.sectionId] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [notes]);
+
+  const sectionScopedNotes = useMemo(() => {
+    if (!activeSection) return notes;
+    return notes.filter((n) => n.sectionId === activeSection.id);
+  }, [notes, activeSection]);
+
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return notes;
-    return notes.filter((n) => {
+    if (!q) return sectionScopedNotes;
+    return sectionScopedNotes.filter((n) => {
       if (n.text.toLowerCase().includes(q)) return true;
       if (n.links.some((l) => l.toLowerCase().includes(q))) return true;
       if (n.attachments.some((a) => a.name.toLowerCase().includes(q))) return true;
       return false;
     });
-  }, [notes, searchQuery]);
+  }, [sectionScopedNotes, searchQuery]);
 
-  const { duplicateNoteIds, deadNoteIds } = useMemo(() => analyzeNotepadLinks(notes), [notes]);
+  const { duplicateNoteIds, deadNoteIds } = useMemo(
+    () => analyzeNotepadLinks(sectionScopedNotes),
+    [sectionScopedNotes]
+  );
 
   const historyNote = useMemo(
     () => (historyNoteId ? notes.find((n) => n.id === historyNoteId) || null : null),
@@ -381,61 +447,43 @@ export function NotepadStream({
   };
 
   const handleSend = async () => {
-    const trimmed = draftText.trim();
+    const raw = composerExpanded
+      ? (composerEditorRef.current?.getMarkdown() ?? draftText)
+      : draftText;
+    const trimmed = raw.trim();
     if ((!trimmed && stagedFiles.length === 0) || sending) return;
+    if (trimmed.length > MAX_NOTE_TEXT_LEN) return;
     setSending(true);
     try {
-      await onSendNote(trimmed, stagedFiles);
+      await onSendNote(trimmed, stagedFiles, activeSection?.id);
       setDraftText('');
       setStagedFiles([]);
-      setComposerLangMenuOpen(false);
+      composerClosePopoversRef.current?.();
       setComposerExpanded(false);
     } finally {
       setSending(false);
     }
   };
 
-  const handleComposerFormat = (action: MarkdownAction, language = '') => {
-    const el = composerRef.current;
-    const start = el ? el.selectionStart : draftText.length;
-    const end = el ? el.selectionEnd : draftText.length;
-    const result = applyMarkdownFormat(draftText, start, end, action, language);
-    if (result.nextText.length > MAX_NOTE_TEXT_LEN) return;
-    setDraftText(result.nextText);
-    setComposerExpanded(true);
-    window.requestAnimationFrame(() => {
-      const target = composerRef.current;
-      if (!target) return;
-      target.focus();
-      target.setSelectionRange(result.selectionStart, result.selectionEnd);
-    });
+  const handleToggleExpandComposer = () => {
+    composerClosePopoversRef.current?.();
+    if (composerExpanded) {
+      const latest = composerEditorRef.current?.getMarkdown();
+      if (typeof latest === 'string') setDraftText(latest);
+      setComposerExpanded(false);
+    } else {
+      setComposerExpanded(true);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Tab') {
-      const el = e.currentTarget;
-      const start = el.selectionStart;
-      const end = el.selectionEnd;
-      if (isCursorInsideCodeFence(draftText, start) || start !== end) {
-        e.preventDefault();
-        const insert = '  ';
-        const nextText = draftText.slice(0, start) + insert + draftText.slice(end);
-        if (nextText.length > MAX_NOTE_TEXT_LEN) return;
-        setDraftText(nextText);
-        window.requestAnimationFrame(() => {
-          el.setSelectionRange(start + insert.length, start + insert.length);
-        });
-      }
-      return;
-    }
-
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
       void handleSend();
       return;
     }
 
-    if (e.key === 'Enter' && !e.shiftKey && !composerExpanded) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void handleSend();
     }
@@ -456,10 +504,14 @@ export function NotepadStream({
   };
 
   const openFullNewEditor = () => {
-    setComposerLangMenuOpen(false);
+    composerClosePopoversRef.current?.();
+    const latest = composerExpanded
+      ? (composerEditorRef.current?.getMarkdown() ?? draftText)
+      : draftText;
+    setDraftText(latest);
     setRichEditorMode('new');
     setRichEditorNoteId(null);
-    setRichEditorInitialText(draftText);
+    setRichEditorInitialText(latest);
     setRichEditorOpen(true);
   };
 
@@ -476,7 +528,7 @@ export function NotepadStream({
       if (richEditorMode === 'edit' && richEditorNoteId) {
         await onSaveEditNote(richEditorNoteId, text);
       } else {
-        await onSendNote(text, stagedFiles);
+        await onSendNote(text, stagedFiles, activeSection?.id);
         setDraftText('');
         setStagedFiles([]);
         setComposerExpanded(false);
@@ -492,9 +544,10 @@ export function NotepadStream({
   const activePrivacyOption =
     PRIVACY_MODE_OPTIONS.find((opt) => opt.id === notepad.privacyMode) || PRIVACY_MODE_OPTIONS[0];
   const ActivePrivacyIcon = activePrivacyOption.Icon;
+  const effectiveThemeColor = activeSection?.color || notepad.color;
   const padThemeStyle = useMemo(
-    () => getNotepadThemeStyle(notepad.color, notepad.isSystemHolding),
-    [notepad.color, notepad.isSystemHolding]
+    () => getNotepadThemeStyle(effectiveThemeColor, notepad.isSystemHolding),
+    [effectiveThemeColor, notepad.isSystemHolding]
   );
 
   return (
@@ -677,6 +730,35 @@ export function NotepadStream({
                 >
                   <Search className="w-[18px] h-[18px]" />
                 </button>
+                {!notepad.isSystemHolding && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSectionsModalMode(sections.length === 0 ? 'add' : 'manage');
+                      setSectionsModalOpen(true);
+                    }}
+                    aria-label="Manage sections"
+                    title="Manage sections"
+                    className={`w-9 h-9 flex items-center justify-center rounded-xl transition-colors ${
+                      sections.length > 0
+                        ? 'bg-[var(--pad-pill-bg)] text-[var(--pad-accent-text)]'
+                        : 'text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[var(--pad-pill-bg)]'
+                    }`}
+                  >
+                    <Layers className="w-[18px] h-[18px]" />
+                  </button>
+                )}
+                {!notepad.isSystemHolding && onRequestMergeIntoNotepad && (
+                  <button
+                    type="button"
+                    onClick={onRequestMergeIntoNotepad}
+                    aria-label="Move into another notepad"
+                    title="Move into another notepad"
+                    className="w-9 h-9 flex items-center justify-center rounded-xl text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[var(--pad-pill-bg)] transition-colors"
+                  >
+                    <FolderInput className="w-[18px] h-[18px]" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onEditNotepad}
@@ -737,6 +819,35 @@ export function NotepadStream({
                       <Search className="w-4 h-4 shrink-0" />
                       <span>{searchOpen ? 'Close search' : 'Search notes'}</span>
                     </button>
+                    {!notepad.isSystemHolding && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setSectionsModalMode(sections.length === 0 ? 'add' : 'manage');
+                          setSectionsModalOpen(true);
+                        }}
+                        className="w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-sm font-medium hover:bg-[#EFE9DC]/65 dark:hover:bg-white/8"
+                      >
+                        <Layers className="w-4 h-4 shrink-0" />
+                        <span>Sections</span>
+                      </button>
+                    )}
+                    {!notepad.isSystemHolding && onRequestMergeIntoNotepad && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          onRequestMergeIntoNotepad();
+                        }}
+                        className="w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-sm font-medium hover:bg-[#EFE9DC]/65 dark:hover:bg-white/8"
+                      >
+                        <FolderInput className="w-4 h-4 shrink-0" />
+                        <span>Move into notepad…</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
@@ -771,6 +882,89 @@ export function NotepadStream({
         </div>
       </div>
 
+      {/* Horizontal Section Tabs Strip (visible when notepad has sections) */}
+      {!isLockedAndSealed && !notepad.isSystemHolding && sections.length > 0 && (
+        <div
+          role="tablist"
+          aria-label="Notepad sections"
+          className="shrink-0 bg-[var(--pad-header-bg)] border-b border-[var(--pad-border)]"
+        >
+          <div className="max-w-5xl mx-auto px-2.5 sm:px-6 flex items-center gap-1 overflow-x-auto no-scrollbar h-[42px]">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!activeSection}
+              onClick={() => onSelectSection(null)}
+              className={`min-h-[34px] px-3 rounded-lg text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                !activeSection
+                  ? 'bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)] font-semibold'
+                  : 'text-[#203151]/70 dark:text-[#F4F0E8]/70 hover:bg-[var(--pad-pill-bg)] font-medium'
+              }`}
+            >
+              <span>All</span>
+              <span className="tabular-nums opacity-70">{notes.length}</span>
+            </button>
+
+            {sections.map((section) => {
+              const selected = activeSection?.id === section.id;
+              const secCount = noteCountsBySectionId[section.id] || 0;
+              return (
+                <button
+                  key={section.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => onSelectSection(section.id)}
+                  className={`min-h-[34px] px-3 rounded-lg text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                    selected
+                      ? 'bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)] font-semibold'
+                      : 'text-[#203151]/75 dark:text-[#F4F0E8]/75 hover:bg-[var(--pad-pill-bg)] font-medium'
+                  }`}
+                >
+                  {section.color && !selected && (
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: section.color }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="truncate max-w-[140px]">{section.name}</span>
+                  {secCount > 0 && (
+                    <span className="tabular-nums opacity-70">{secCount}</span>
+                  )}
+                </button>
+              );
+            })}
+
+            <div className="flex items-center gap-0.5 pl-1 shrink-0 ml-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setSectionsModalMode('add');
+                  setSectionsModalOpen(true);
+                }}
+                aria-label="Add section"
+                title="Add section"
+                className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#203151]/65 dark:text-[#F4F0E8]/65 hover:bg-[var(--pad-pill-bg)] transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSectionsModalMode('manage');
+                  setSectionsModalOpen(true);
+                }}
+                aria-label="Manage sections"
+                title="Manage sections"
+                className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#203151]/65 dark:text-[#F4F0E8]/65 hover:bg-[var(--pad-pill-bg)] transition-colors"
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* In-Notepad Search Bar */}
       {searchOpen && !isLockedAndSealed && (
@@ -891,17 +1085,21 @@ export function NotepadStream({
               <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-6">
                 <h2 className="text-base font-semibold">
                   {searchQuery
-                    ? 'No matching notes in this notepad'
-                    : notepad.isSystemHolding
-                      ? 'Your Holding Area is clear'
-                      : `No notes in ${notepad.name} yet`}
+                    ? 'No matching notes in this view'
+                    : activeSection
+                      ? `No notes in ${activeSection.name} yet`
+                      : notepad.isSystemHolding
+                        ? 'Your Holding Area is clear'
+                        : `No notes in ${notepad.name} yet`}
                 </h2>
                 <p className="mt-1.5 text-sm text-[#203151]/65 dark:text-[#F4F0E8]/65 max-w-sm">
                   {searchQuery
                     ? 'Try a different keyword or clear the search filter.'
-                    : notepad.keepRevisionHistory
-                      ? 'Type a quick note, paste a link, or attach photos, PDFs, and files below. Revisions are saved when you send.'
-                      : 'Type a quick note, paste a link, or attach photos, PDFs, and files below.'}
+                    : activeSection
+                      ? `New notes sent here are filed directly under ${activeSection.name}.`
+                      : notepad.keepRevisionHistory
+                        ? 'Type a quick note, paste a link, or attach photos, PDFs, and files below. Revisions are saved when you send.'
+                        : 'Type a quick note, paste a link, or attach photos, PDFs, and files below.'}
                 </p>
               </div>
             )}
@@ -1020,6 +1218,19 @@ export function NotepadStream({
                             {formatTimeOnly(note.createdAt)}
                             {note.source !== 'composer' ? ' · Shared' : ''}
                           </span>
+                          {!activeSection && note.sectionId && sectionsById[note.sectionId] && (
+                            <span className="inline-flex items-center gap-1 font-medium text-[#203151]/70 dark:text-[#F4F0E8]/70">
+                              <span aria-hidden="true">·</span>
+                              {sectionsById[note.sectionId].color && (
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: sectionsById[note.sectionId].color }}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{sectionsById[note.sectionId].name}</span>
+                            </span>
+                          )}
                           {isImportant && (
                             <span className="inline-flex items-center gap-1 text-[#B87D2B] dark:text-[#FFCB15] font-medium">
                               <span aria-hidden="true">·</span>
@@ -1261,42 +1472,71 @@ export function NotepadStream({
                                       >
                                         {url}
                                       </a>
-                                      {(isImportant || isDead || isDup) && (
-                                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
-                                          {isImportant && (
-                                            <span className="inline-flex items-center gap-1 text-[#B87D2B] dark:text-[#FFCB15]">
-                                              <Star className="w-3 h-3 fill-current shrink-0" />
-                                              <span>Important</span>
-                                            </span>
-                                          )}
-                                          {isImportant && (isDead || isDup) && (
-                                            <span
-                                              aria-hidden="true"
-                                              className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
-                                            >
-                                              ·
-                                            </span>
-                                          )}
-                                          {isDead && (
-                                            <span className="text-[#9E473E] dark:text-[#F7A49B]">
-                                              Dead
-                                            </span>
-                                          )}
-                                          {isDead && isDup && (
-                                            <span
-                                              aria-hidden="true"
-                                              className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
-                                            >
-                                              ·
-                                            </span>
-                                          )}
-                                          {isDup && (
-                                            <span className="text-[#8C5B18] dark:text-[#F3CF94]">
-                                              Duplicate
-                                            </span>
-                                          )}
-                                        </div>
-                                      )}
+                                      {(() => {
+                                        const itemSection =
+                                          !activeSection && note.sectionId
+                                            ? sectionsById[note.sectionId]
+                                            : undefined;
+                                        if (!isImportant && !isDead && !isDup && !itemSection) {
+                                          return null;
+                                        }
+                                        return (
+                                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
+                                            {itemSection && (
+                                              <span className="inline-flex items-center gap-1 text-[#203151]/65 dark:text-[#F4F0E8]/65">
+                                                {itemSection.color && (
+                                                  <span
+                                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                                    style={{ backgroundColor: itemSection.color }}
+                                                    aria-hidden="true"
+                                                  />
+                                                )}
+                                                <span>{itemSection.name}</span>
+                                              </span>
+                                            )}
+                                            {itemSection && (isImportant || isDead || isDup) && (
+                                              <span
+                                                aria-hidden="true"
+                                                className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
+                                              >
+                                                ·
+                                              </span>
+                                            )}
+                                            {isImportant && (
+                                              <span className="inline-flex items-center gap-1 text-[#B87D2B] dark:text-[#FFCB15]">
+                                                <Star className="w-3 h-3 fill-current shrink-0" />
+                                                <span>Important</span>
+                                              </span>
+                                            )}
+                                            {isImportant && (isDead || isDup) && (
+                                              <span
+                                                aria-hidden="true"
+                                                className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
+                                              >
+                                                ·
+                                              </span>
+                                            )}
+                                            {isDead && (
+                                              <span className="text-[#9E473E] dark:text-[#F7A49B]">
+                                                Dead
+                                              </span>
+                                            )}
+                                            {isDead && isDup && (
+                                              <span
+                                                aria-hidden="true"
+                                                className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
+                                              >
+                                                ·
+                                              </span>
+                                            )}
+                                            {isDup && (
+                                              <span className="text-[#8C5B18] dark:text-[#F3CF94]">
+                                                Duplicate
+                                              </span>
+                                            )}
+                                          </div>
+                                        );
+                                      })()}
                                     </div>
                                   );
                                 }
@@ -1356,42 +1596,71 @@ export function NotepadStream({
                                         })}
                                       </div>
                                     )}
-                                    {(isImportant || hasDeadLink || isDup) && (
-                                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
-                                        {isImportant && (
-                                          <span className="inline-flex items-center gap-1 text-[#B87D2B] dark:text-[#FFCB15]">
-                                            <Star className="w-3 h-3 fill-current shrink-0" />
-                                            <span>Important</span>
-                                          </span>
-                                        )}
-                                        {isImportant && (hasDeadLink || isDup) && (
-                                          <span
-                                            aria-hidden="true"
-                                            className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
-                                          >
-                                            ·
-                                          </span>
-                                        )}
-                                        {hasDeadLink && (
-                                          <span className="text-[#9E473E] dark:text-[#F7A49B]">
-                                            Dead
-                                          </span>
-                                        )}
-                                        {hasDeadLink && isDup && (
-                                          <span
-                                            aria-hidden="true"
-                                            className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
-                                          >
-                                            ·
-                                          </span>
-                                        )}
-                                        {isDup && (
-                                          <span className="text-[#8C5B18] dark:text-[#F3CF94]">
-                                            Duplicate
-                                          </span>
-                                        )}
-                                      </div>
-                                    )}
+                                    {(() => {
+                                      const itemSection =
+                                        !activeSection && note.sectionId
+                                          ? sectionsById[note.sectionId]
+                                          : undefined;
+                                      if (!isImportant && !hasDeadLink && !isDup && !itemSection) {
+                                        return null;
+                                      }
+                                      return (
+                                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
+                                          {itemSection && (
+                                            <span className="inline-flex items-center gap-1 text-[#203151]/65 dark:text-[#F4F0E8]/65">
+                                              {itemSection.color && (
+                                                <span
+                                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                                  style={{ backgroundColor: itemSection.color }}
+                                                  aria-hidden="true"
+                                                />
+                                              )}
+                                              <span>{itemSection.name}</span>
+                                            </span>
+                                          )}
+                                          {itemSection && (isImportant || hasDeadLink || isDup) && (
+                                            <span
+                                              aria-hidden="true"
+                                              className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
+                                            >
+                                              ·
+                                            </span>
+                                          )}
+                                          {isImportant && (
+                                            <span className="inline-flex items-center gap-1 text-[#B87D2B] dark:text-[#FFCB15]">
+                                              <Star className="w-3 h-3 fill-current shrink-0" />
+                                              <span>Important</span>
+                                            </span>
+                                          )}
+                                          {isImportant && (hasDeadLink || isDup) && (
+                                            <span
+                                              aria-hidden="true"
+                                              className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
+                                            >
+                                              ·
+                                            </span>
+                                          )}
+                                          {hasDeadLink && (
+                                            <span className="text-[#9E473E] dark:text-[#F7A49B]">
+                                              Dead
+                                            </span>
+                                          )}
+                                          {hasDeadLink && isDup && (
+                                            <span
+                                              aria-hidden="true"
+                                              className="text-[#203151]/35 dark:text-[#F4F0E8]/35"
+                                            >
+                                              ·
+                                            </span>
+                                          )}
+                                          {isDup && (
+                                            <span className="text-[#8C5B18] dark:text-[#F3CF94]">
+                                              Duplicate
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    })()}
                                   </div>
                                 );
                               })}
@@ -1570,18 +1839,6 @@ export function NotepadStream({
           {/* Composer */}
           <div className="shrink-0 px-3 sm:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] bg-[var(--pad-composer-bg)] border-t border-[var(--pad-border)] transition-colors duration-150">
             <div className="max-w-3xl mx-auto space-y-2">
-              {composerExpanded && (
-                <div className="pt-0.5 pb-1.5 border-b border-[var(--pad-border)]">
-                  <MarkdownToolbar
-                    compact
-                    onFormat={handleComposerFormat}
-                    langMenuOpen={composerLangMenuOpen}
-                    onToggleLangMenu={setComposerLangMenuOpen}
-                    onOpenFullEditor={openFullNewEditor}
-                  />
-                </div>
-              )}
-
               {stagedFiles.length > 0 && (
                 <div className="flex flex-wrap gap-2">
                   {stagedFiles.map((file, idx) => (
@@ -1603,6 +1860,29 @@ export function NotepadStream({
                     </div>
                   ))}
                 </div>
+              )}
+
+              {composerExpanded && (
+                <Suspense
+                  fallback={
+                    <div className="min-h-[148px] rounded-xl bg-[var(--pad-input-bg)] border border-[var(--pad-border)] px-3.5 py-3 text-sm text-[#203151]/50 dark:text-[#F4F0E8]/45">
+                      Loading rich editor…
+                    </div>
+                  }
+                >
+                  <WysiwygNoteEditor
+                    ref={composerEditorRef}
+                    variant="composer"
+                    value={draftText}
+                    onChange={setDraftText}
+                    disabled={sending}
+                    autoFocus
+                    placeholder="Write formatted notes… (Ctrl+Enter to send)"
+                    onSubmit={() => void handleSend()}
+                    onOpenFullEditor={openFullNewEditor}
+                    closePopoversRef={composerClosePopoversRef}
+                  />
+                </Suspense>
               )}
 
               <div className="flex items-end gap-1.5 sm:gap-2 min-w-0">
@@ -1627,7 +1907,7 @@ export function NotepadStream({
                 <button
                   type="button"
                   onClick={() => {
-                    setComposerLangMenuOpen(false);
+                    composerClosePopoversRef.current?.();
                     setDrawingOpen(true);
                   }}
                   aria-label="New drawing"
@@ -1638,13 +1918,10 @@ export function NotepadStream({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setComposerLangMenuOpen(false);
-                    setComposerExpanded((v) => !v);
-                  }}
-                  aria-label={composerExpanded ? 'Collapse formatting toolbar' : 'Expand formatting toolbar'}
+                  onClick={handleToggleExpandComposer}
+                  aria-label={composerExpanded ? 'Collapse rich editor' : 'Expand rich editor'}
                   aria-expanded={composerExpanded}
-                  title={composerExpanded ? 'Collapse composer' : 'Format & code'}
+                  title={composerExpanded ? 'Simple input' : 'Rich editor'}
                   className={`min-w-[38px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                     composerExpanded
                       ? 'bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]'
@@ -1657,27 +1934,42 @@ export function NotepadStream({
                     <ChevronUp className="w-5 h-5" />
                   )}
                 </button>
-                <textarea
-                  ref={composerRef}
-                  rows={composerExpanded ? 4 : 1}
-                  maxLength={MAX_NOTE_TEXT_LEN}
-                  value={draftText}
-                  onChange={(e) => setDraftText(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder={
-                    composerExpanded
-                      ? 'Write Markdown or paste code… (Ctrl+Enter to send)'
-                      : `Write to ${notepad.name}…`
-                  }
-                  className={`flex-1 min-w-0 rounded-xl bg-[var(--pad-input-bg)] border border-[var(--pad-border)] px-3 sm:px-3.5 py-2.5 leading-snug resize-none focus:outline-none focus:ring-2 focus:ring-[var(--pad-accent-btn)] ${
-                    composerExpanded
-                      ? 'min-h-[104px] max-h-56 text-[14px] font-mono'
-                      : 'min-h-[44px] sm:min-h-[46px] max-h-32 text-[15px]'
-                  }`}
-                />
+                {composerExpanded ? (
+                  <div className="flex-1 min-w-0 flex items-center px-1 text-xs tabular-nums">
+                    <span
+                      className={
+                        draftText.length > MAX_NOTE_TEXT_LEN
+                          ? 'font-medium text-[#9E473E] dark:text-[#F7A49B]'
+                          : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
+                      }
+                    >
+                      {draftText.length} / {MAX_NOTE_TEXT_LEN}
+                      {draftText.length > MAX_NOTE_TEXT_LEN ? ' · Too long' : ''}
+                    </span>
+                  </div>
+                ) : (
+                  <textarea
+                    ref={composerRef}
+                    rows={1}
+                    maxLength={MAX_NOTE_TEXT_LEN}
+                    value={draftText}
+                    onChange={(e) => setDraftText(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    placeholder={
+                      activeSection
+                        ? `Write to ${notepad.name} · ${activeSection.name}…`
+                        : `Write to ${notepad.name}…`
+                    }
+                    className="flex-1 min-w-0 min-h-[44px] sm:min-h-[46px] max-h-32 rounded-xl bg-[var(--pad-input-bg)] border border-[var(--pad-border)] px-3 sm:px-3.5 py-2.5 text-[15px] leading-snug resize-none focus:outline-none focus:ring-2 focus:ring-[var(--pad-accent-btn)]"
+                  />
+                )}
                 <button
                   type="button"
-                  disabled={sending || (!draftText.trim() && stagedFiles.length === 0)}
+                  disabled={
+                    sending ||
+                    draftText.length > MAX_NOTE_TEXT_LEN ||
+                    (!draftText.trim() && stagedFiles.length === 0)
+                  }
                   onClick={() => void handleSend()}
                   aria-label="Send note"
                   className="min-w-[40px] min-h-[44px] sm:min-w-[46px] sm:min-h-[46px] rounded-xl bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)] flex items-center justify-center shrink-0 disabled:opacity-40 transition-opacity"
@@ -1714,12 +2006,48 @@ export function NotepadStream({
         <Suspense fallback={null}>
           <DrawingPadModal
             open={drawingOpen}
-            notepadName={notepad.name}
+            notepadName={activeSection ? `${notepad.name} · ${activeSection.name}` : notepad.name}
             backHandlerRef={backHandlerRef}
             onSave={async (file, caption) => {
-              await onSendNote(caption, [file]);
+              await onSendNote(caption, [file], activeSection?.id);
             }}
             onClose={() => setDrawingOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {sectionsModalOpen && !notepad.isSystemHolding && (
+        <Suspense fallback={null}>
+          <SectionsModal
+            open={sectionsModalOpen}
+            notepad={notepad}
+            noteCountsBySectionId={noteCountsBySectionId}
+            initialMode={sectionsModalMode}
+            busy={sectionsBusy}
+            onSaveSections={async (nextSections, deletedSectionId) => {
+              setSectionsBusy(true);
+              try {
+                await onSaveSections(nextSections, deletedSectionId);
+              } finally {
+                setSectionsBusy(false);
+              }
+            }}
+            onPromoteSection={
+              onPromoteSection
+                ? async (section) => {
+                    setSectionsBusy(true);
+                    try {
+                      await onPromoteSection(section);
+                      setSectionsModalOpen(false);
+                    } finally {
+                      setSectionsBusy(false);
+                    }
+                  }
+                : undefined
+            }
+            onClose={() => {
+              if (!sectionsBusy) setSectionsModalOpen(false);
+            }}
           />
         </Suspense>
       )}

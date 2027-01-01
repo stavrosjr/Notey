@@ -1,7 +1,8 @@
-import { History, X } from 'lucide-react';
+import { FolderInput, History, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { MAX_NOTEPAD_NAME_LEN, NOTEPAD_COLORS } from '../lib/constants';
 import type { Notepad, PrivacyMode } from '../types/notey';
+import { NotepadColorPicker } from './NotepadColorPicker';
 
 interface NotepadEditorModalProps {
   open: boolean;
@@ -14,6 +15,7 @@ interface NotepadEditorModalProps {
     privacyMode: PrivacyMode;
     keepRevisionHistory: boolean;
   }) => void;
+  onRequestMergeIntoNotepad?: () => void;
   onClose: () => void;
 }
 
@@ -25,6 +27,7 @@ export function NotepadEditorModal({
   defaultPadType = 'standard',
   busy = false,
   onSave,
+  onRequestMergeIntoNotepad,
   onClose,
 }: NotepadEditorModalProps) {
   const [name, setName] = useState('');
@@ -57,10 +60,11 @@ export function NotepadEditorModal({
       setError('Enter a notepad name.');
       return;
     }
+    const cleanColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color.toUpperCase() : NOTEPAD_COLORS[0];
     setError(null);
     onSave({
       name: trimmed.slice(0, MAX_NOTEPAD_NAME_LEN),
-      color,
+      color: cleanColor,
       privacyMode: isHolding ? 'standard' : editingNotepad?.privacyMode ?? 'standard',
       keepRevisionHistory: isHolding ? false : padType === 'draft',
     });
@@ -110,22 +114,13 @@ export function NotepadEditorModal({
 
           <div>
             <span className="block text-sm font-medium mb-2">Colour</span>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {NOTEPAD_COLORS.map((swatch) => (
-                <button
-                  key={swatch}
-                  type="button"
-                  onClick={() => setColor(swatch)}
-                  aria-label={`Choose colour ${swatch}`}
-                  className={`w-10 h-10 rounded-full transition-transform ${
-                    color === swatch
-                      ? 'ring-2 ring-offset-2 ring-[#203151] dark:ring-[#FFCB15] dark:ring-offset-[#1E1E1E] scale-105'
-                      : 'hover:scale-105'
-                  }`}
-                  style={{ backgroundColor: swatch }}
-                />
-              ))}
-            </div>
+            <NotepadColorPicker
+              value={color}
+              previewLabel={name.trim() || editingNotepad?.name || 'Sample notepad'}
+              onChange={(next) => {
+                if (next) setColor(next);
+              }}
+            />
           </div>
 
           {!isHolding && (
@@ -178,6 +173,20 @@ export function NotepadEditorModal({
                   </div>
                 </button>
               </div>
+            </div>
+          )}
+
+          {editingNotepad && !isHolding && onRequestMergeIntoNotepad && (
+            <div className="pt-3 border-t border-[#203151]/10 dark:border-white/10">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onRequestMergeIntoNotepad}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F7F3EB] dark:bg-white/6 hover:bg-[#EFE9DC] dark:hover:bg-white/10 text-sm font-medium text-[#203151] dark:text-[#F4F0E8] flex items-center gap-2.5 transition-colors disabled:opacity-50"
+              >
+                <FolderInput className="w-4 h-4 shrink-0 opacity-75" />
+                <span className="truncate">Move into another notepad…</span>
+              </button>
             </div>
           )}
 

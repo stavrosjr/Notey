@@ -7,6 +7,8 @@ export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 export const MAX_NOTE_TEXT_LEN = 128000;
 export const MAX_NOTEPAD_NAME_LEN = 80;
+export const MAX_SECTIONS_PER_NOTEPAD = 15;
+export const MAX_SECTION_NAME_LEN = 40;
 export const MAX_DESIGN_TITLE_LEN = 120;
 export const MAX_DESIGN_NOTES_LEN = 2000;
 export const MAX_DESIGN_LAYERS_META = 15;
@@ -28,12 +30,24 @@ export const PIN_DEFAULT_ITERATIONS = 150000;
 export const NOTEPAD_COLORS = [
   '#203151', // Navy
   '#2E5A88', // Slate Blue
+  '#1D6F8A', // Ocean Teal
+  '#0F766E', // Deep Cyan
   '#3A7D6B', // Sage
-  '#B87D2B', // Ochre
-  '#9E473E', // Clay
-  '#5A4D7C', // Plum
-  '#4A5568', // Stone
+  '#2F6F4E', // Forest
+  '#6B8E23', // Olive
   '#D9A700', // Deep Gold
+  '#B87D2B', // Ochre
+  '#C86A28', // Terracotta
+  '#9E473E', // Clay
+  '#8E2D45', // Burgundy
+  '#B54B6B', // Rose
+  '#5A4D7C', // Plum
+  '#6E44A0', // Violet
+  '#3F51B5', // Indigo
+  '#4A5568', // Stone
+  '#2F3E46', // Charcoal Teal
+  '#5C4033', // Espresso
+  '#7A6A58', // Driftwood
 ] as const;
 
 export function formatDateHeader(dateKey: string): string {

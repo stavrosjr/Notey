@@ -5,6 +5,7 @@ interface ConfirmModalProps {
   title: string;
   description: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   destructive?: boolean;
   busy?: boolean;
   onConfirm: () => void;
@@ -16,6 +17,7 @@ export function ConfirmModal({
   title,
   description,
   confirmLabel = 'Delete',
+  cancelLabel = 'Cancel',
   destructive = true,
   busy = false,
   onConfirm,
@@ -58,7 +60,7 @@ export function ConfirmModal({
             onClick={onCancel}
             className="min-h-[44px] px-4 rounded-xl bg-[#EFE9DC] dark:bg-white/10 text-sm font-medium text-[#203151] dark:text-[#F4F0E8] hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
           >
-            Cancel
+            {cancelLabel}
           </button>
           <button
             type="button"

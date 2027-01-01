@@ -96,6 +96,7 @@ service cloud.firestore {
           'decoyName',
           'decoyIcon',
           'decoyBody',
+          'sections',
           'sortOrder',
           'createdAt',
           'updatedAt'
@@ -117,6 +118,23 @@ service cloud.firestore {
         && isValidOptionalString(data, 'decoyName', 80)
         && isValidOptionalString(data, 'decoyIcon', 32)
         && isValidOptionalString(data, 'decoyBody', 2000)
+        && (!('sections' in data) || (
+          data.sections is list
+          && data.sections.size() <= 15
+          && (data.sections.size() == 0 || (
+            data.sections[0] is map
+            && data.sections[0].keys().hasAll(['id', 'name', 'sortOrder'])
+            && data.sections[0].keys().hasOnly(['id', 'name', 'color', 'sortOrder'])
+            && isValidId(data.sections[0].id)
+            && data.sections[0].name is string
+            && data.sections[0].name.size() >= 1
+            && data.sections[0].name.size() <= 40
+            && (!('color' in data.sections[0]) || (data.sections[0].color is string && data.sections[0].color.size() == 7 && data.sections[0].color.matches('^#[0-9a-fA-F]{6}$')))
+            && data.sections[0].sortOrder is number
+            && data.sections[0].sortOrder >= 0
+            && data.sections[0].sortOrder <= 1000
+          ))
+        ))
         && data.sortOrder is number
         && data.sortOrder >= 0
         && data.sortOrder <= 10000
@@ -139,6 +157,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerUid',
           'notepadId',
+          'sectionId',
           'text',
           'links',
           'deadLinks',
@@ -155,6 +174,7 @@ service cloud.firestore {
         && data.ownerUid == uid
         && data.ownerUid.size() <= 128
         && isValidId(data.notepadId)
+        && (!('sectionId' in data) || isValidId(data.sectionId))
         && data.text is string
         && data.text.size() <= 8000
         && data.links is list
@@ -243,6 +263,7 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['privacyMode', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['keepRevisionHistory', 'updatedAt'])
+          || (!existing().isSystemHolding && incoming().diff(existing()).affectedKeys().hasOnly(['sections', 'updatedAt']))
         );
       allow delete: if isVerifiedOwner(uid)
         && isValidId(padId)
@@ -274,6 +295,8 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'deadLinks', 'revisions', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['revisions', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['notepadId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['sectionId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['notepadId', 'sectionId', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['attachments', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'attachments', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['text', 'links', 'deadLinks', 'attachments', 'updatedAt'])

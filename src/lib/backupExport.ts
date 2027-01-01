@@ -17,6 +17,7 @@ export interface ExportedAttachmentInfo {
 export interface ExportedNoteRecord {
   id: string;
   notepadId: string;
+  sectionId?: string;
   text: string;
   links: string[];
   deadLinks: string[];
@@ -38,6 +39,7 @@ export interface ExportedNotepadRecord {
   type: 'holding' | 'draft' | 'standard';
   isPinned: boolean;
   isSystemHolding: boolean;
+  sections?: { id: string; name: string; color?: string; sortOrder: number }[];
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -117,6 +119,7 @@ export function buildNoteyBackupPayload(params: {
       return {
         id: note.id,
         notepadId: note.notepadId,
+        ...(note.sectionId ? { sectionId: note.sectionId } : {}),
         text: note.text,
         links: note.links,
         deadLinks: note.deadLinks || [],
@@ -143,6 +146,7 @@ export function buildNoteyBackupPayload(params: {
       type: pad.isSystemHolding ? 'holding' : pad.keepRevisionHistory ? 'draft' : 'standard',
       isPinned: Boolean(pad.isPinned),
       isSystemHolding: pad.isSystemHolding,
+      ...(pad.sections && pad.sections.length > 0 ? { sections: pad.sections } : {}),
       sortOrder: pad.sortOrder,
       createdAt: toIso(pad.createdAt),
       updatedAt: toIso(pad.updatedAt),
@@ -218,12 +222,16 @@ export function formatBackupAsMarkdown(payload: NoteyBackupPayload): string {
       continue;
     }
 
+    const sectionNames = new Map((pad.sections || []).map((s) => [s.id, s.name]));
+
     for (const note of pad.notes) {
       const createdMs = Date.parse(note.createdAt);
       const stamp = Number.isFinite(createdMs)
         ? `${formatDateHeader(note.dateKey)} ${formatTimeOnly(createdMs)}`
         : note.dateKey;
       const flags: string[] = [];
+      const secName = note.sectionId ? sectionNames.get(note.sectionId) : undefined;
+      if (secName) flags.push(`Section: ${secName}`);
       if (note.isPinned) flags.push('Pinned');
       if (note.isImportant) flags.push('Important');
       if (note.source !== 'composer') flags.push('Shared');

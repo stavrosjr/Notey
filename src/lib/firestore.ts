@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   documentId,
   getCountFromServer,
@@ -26,6 +27,7 @@ import type {
   DesignStatus,
   NoteAttachment,
   Notepad,
+  NotepadSection,
   NoteItem,
   NoteRevision,
   NoteSource,
@@ -44,6 +46,8 @@ import {
   MAX_NOTE_TEXT_LEN,
   MAX_NOTEPAD_NAME_LEN,
   MAX_REVISIONS_PER_NOTE,
+  MAX_SECTION_NAME_LEN,
+  MAX_SECTIONS_PER_NOTEPAD,
   PAGE_SIZE,
   toLocalDateKey,
   VAULT_SETTINGS_DOC_ID,
@@ -82,6 +86,38 @@ function mapSettings(data: Record<string, unknown>, ownerUid: string): VaultSett
   };
 }
 
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function sanitizeSections(raw: unknown): NotepadSection[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: NotepadSection[] = [];
+  for (let i = 0; i < raw.length && out.length < MAX_SECTIONS_PER_NOTEPAD; i += 1) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const rawId = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const rawName = typeof obj.name === 'string' ? obj.name.trim().slice(0, MAX_SECTION_NAME_LEN) : '';
+    if (!rawId || !SAFE_ID_RE.test(rawId) || !rawName || seen.has(rawId)) continue;
+    seen.add(rawId);
+    const sortOrder =
+      typeof obj.sortOrder === 'number' && Number.isFinite(obj.sortOrder)
+        ? Math.max(0, Math.min(1000, Math.round(obj.sortOrder)))
+        : out.length;
+    const section: NotepadSection = {
+      id: rawId,
+      name: rawName,
+      sortOrder,
+    };
+    if (typeof obj.color === 'string' && HEX_COLOR_RE.test(obj.color)) {
+      section.color = obj.color.toUpperCase();
+    }
+    out.push(section);
+  }
+  return out.sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
 function mapNotepad(snap: QueryDocumentSnapshot | { id: string; data: () => Record<string, unknown> }): {
   notepad: Notepad;
   wasLegacyDisguised: boolean;
@@ -95,6 +131,7 @@ function mapNotepad(snap: QueryDocumentSnapshot | { id: string; data: () => Reco
         ? 'locked'
         : 'hidden'
       : 'standard';
+  const sections = sanitizeSections(data.sections);
 
   return {
     notepad: {
@@ -106,6 +143,7 @@ function mapNotepad(snap: QueryDocumentSnapshot | { id: string; data: () => Reco
       keepRevisionHistory: Boolean(data.keepRevisionHistory),
       isPinned: Boolean(data.isPinned),
       isSystemHolding: Boolean(data.isSystemHolding),
+      ...(sections.length > 0 ? { sections } : {}),
       sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 1,
       createdAt: tsToMs(data.createdAt),
       updatedAt: tsToMs(data.updatedAt),
@@ -129,10 +167,15 @@ function mapNote(snap: QueryDocumentSnapshot | { id: string; data: () => Record<
       kind: entry.kind === 'restore' ? 'restore' : 'edit',
     }))
     .slice(-MAX_REVISIONS_PER_NOTE);
+  const sectionId =
+    typeof data.sectionId === 'string' && SAFE_ID_RE.test(data.sectionId)
+      ? data.sectionId
+      : undefined;
   return {
     id: snap.id,
     ownerUid: String(data.ownerUid || ''),
     notepadId: String(data.notepadId || HOLDING_AREA_ID),
+    ...(sectionId ? { sectionId } : {}),
     text: String(data.text || ''),
     links: rawLinks.filter((l): l is string => typeof l === 'string').slice(0, MAX_LINKS_PER_NOTE),
     deadLinks: rawDeadLinks
@@ -512,6 +555,29 @@ export async function updateNotepadPrivacyMode(
   }
 }
 
+export async function updateNotepadSections(
+  uid: string,
+  padId: string,
+  sections: NotepadSection[]
+): Promise<NotepadSection[]> {
+  const path = `users/${uid}/privateNotepads/${padId}`;
+  const cleanSections = sanitizeSections(sections).map((s, idx) => ({
+    id: s.id,
+    name: s.name,
+    sortOrder: idx,
+    ...(s.color ? { color: s.color } : {}),
+  }));
+  try {
+    await updateDoc(doc(db, path), {
+      sections: cleanSections,
+      updatedAt: serverTimestamp(),
+    });
+    return cleanSections;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export async function listNotesForNotepad(
   uid: string,
   notepadId: string,
@@ -632,6 +698,7 @@ export async function fetchUnlockedNotesForSearchAndGallery(
 export interface BatchNoteInput {
   id?: string;
   notepadId: string;
+  sectionId?: string;
   text: string;
   links: string[];
   deadLinks?: string[];
@@ -654,6 +721,8 @@ export async function createNote(uid: string, input: BatchNoteInput): Promise<No
   const cleanLinks = input.links.slice(0, MAX_LINKS_PER_NOTE);
   const cleanDeadLinks = (input.deadLinks || []).slice(0, MAX_LINKS_PER_NOTE);
   const cleanAttachments = input.attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE);
+  const cleanSectionId =
+    input.sectionId && SAFE_ID_RE.test(input.sectionId) ? input.sectionId : undefined;
 
   const payload: Record<string, unknown> = {
     ownerUid: uid,
@@ -666,6 +735,9 @@ export async function createNote(uid: string, input: BatchNoteInput): Promise<No
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (cleanSectionId) {
+    payload.sectionId = cleanSectionId;
+  }
   if (cleanDeadLinks.length > 0) {
     payload.deadLinks = cleanDeadLinks;
   }
@@ -682,6 +754,7 @@ export async function createNote(uid: string, input: BatchNoteInput): Promise<No
       id,
       ownerUid: uid,
       notepadId: input.notepadId,
+      ...(cleanSectionId ? { sectionId: cleanSectionId } : {}),
       text: cleanText,
       links: cleanLinks,
       deadLinks: cleanDeadLinks,
@@ -720,6 +793,8 @@ export async function createNotesBatch(uid: string, inputs: BatchNoteInput[]): P
         const cleanLinks = input.links.slice(0, MAX_LINKS_PER_NOTE);
         const cleanDeadLinks = (input.deadLinks || []).slice(0, MAX_LINKS_PER_NOTE);
         const cleanAttachments = input.attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE);
+        const cleanSectionId =
+          input.sectionId && SAFE_ID_RE.test(input.sectionId) ? input.sectionId : undefined;
 
         const payload: Record<string, unknown> = {
           ownerUid: uid,
@@ -732,6 +807,9 @@ export async function createNotesBatch(uid: string, inputs: BatchNoteInput[]): P
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
+        if (cleanSectionId) {
+          payload.sectionId = cleanSectionId;
+        }
         if (cleanDeadLinks.length > 0) {
           payload.deadLinks = cleanDeadLinks;
         }
@@ -740,6 +818,7 @@ export async function createNotesBatch(uid: string, inputs: BatchNoteInput[]): P
           id,
           ownerUid: uid,
           notepadId: input.notepadId,
+          ...(cleanSectionId ? { sectionId: cleanSectionId } : {}),
           text: cleanText,
           links: cleanLinks,
           deadLinks: cleanDeadLinks,
@@ -788,6 +867,8 @@ export async function replaceNoteWithSplitLinks(
         const cleanLinks = input.links.slice(0, MAX_LINKS_PER_NOTE);
         const cleanDeadLinks = (input.deadLinks || []).slice(0, MAX_LINKS_PER_NOTE);
         const cleanAttachments = input.attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE);
+        const cleanSectionId =
+          input.sectionId && SAFE_ID_RE.test(input.sectionId) ? input.sectionId : undefined;
 
         const payload: Record<string, unknown> = {
           ownerUid: uid,
@@ -800,6 +881,9 @@ export async function replaceNoteWithSplitLinks(
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
+        if (cleanSectionId) {
+          payload.sectionId = cleanSectionId;
+        }
         if (cleanDeadLinks.length > 0) {
           payload.deadLinks = cleanDeadLinks;
         }
@@ -808,6 +892,7 @@ export async function replaceNoteWithSplitLinks(
           id,
           ownerUid: uid,
           notepadId: input.notepadId,
+          ...(cleanSectionId ? { sectionId: cleanSectionId } : {}),
           text: cleanText,
           links: cleanLinks,
           deadLinks: cleanDeadLinks,
@@ -895,14 +980,21 @@ export async function updateNoteText(
 export async function moveNoteToNotepad(
   uid: string,
   noteId: string,
-  targetNotepadId: string
+  targetNotepadId: string,
+  targetSectionId?: string | null
 ): Promise<void> {
   const path = `users/${uid}/privateNotes/${noteId}`;
+  const payload: Record<string, unknown> = {
+    notepadId: targetNotepadId,
+    updatedAt: serverTimestamp(),
+  };
+  if (targetSectionId === null) {
+    payload.sectionId = deleteField();
+  } else if (typeof targetSectionId === 'string' && SAFE_ID_RE.test(targetSectionId)) {
+    payload.sectionId = targetSectionId;
+  }
   try {
-    await updateDoc(doc(db, path), {
-      notepadId: targetNotepadId,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, path), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -911,16 +1003,48 @@ export async function moveNoteToNotepad(
 export async function moveNotesBatch(
   uid: string,
   noteIds: string[],
-  targetNotepadId: string
+  targetNotepadId: string,
+  targetSectionId?: string | null
 ): Promise<void> {
   if (noteIds.length === 0) return;
   const colPath = `users/${uid}/privateNotes`;
+  const hasValidSection = typeof targetSectionId === 'string' && SAFE_ID_RE.test(targetSectionId);
+  try {
+    for (let i = 0; i < noteIds.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const noteId of noteIds.slice(i, i + 400)) {
+        const payload: Record<string, unknown> = {
+          notepadId: targetNotepadId,
+          updatedAt: serverTimestamp(),
+        };
+        if (targetSectionId === null) {
+          payload.sectionId = deleteField();
+        } else if (hasValidSection) {
+          payload.sectionId = targetSectionId;
+        }
+        batch.update(doc(db, `${colPath}/${noteId}`), payload);
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, colPath);
+  }
+}
+
+export async function updateNotesSectionBatch(
+  uid: string,
+  noteIds: string[],
+  targetSectionId: string | null
+): Promise<void> {
+  if (noteIds.length === 0) return;
+  const colPath = `users/${uid}/privateNotes`;
+  const hasValidSection = typeof targetSectionId === 'string' && SAFE_ID_RE.test(targetSectionId);
   try {
     for (let i = 0; i < noteIds.length; i += 400) {
       const batch = writeBatch(db);
       for (const noteId of noteIds.slice(i, i + 400)) {
         batch.update(doc(db, `${colPath}/${noteId}`), {
-          notepadId: targetNotepadId,
+          sectionId: hasValidSection ? targetSectionId : deleteField(),
           updatedAt: serverTimestamp(),
         });
       }

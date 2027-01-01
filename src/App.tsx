@@ -34,6 +34,9 @@ const DrawingPadModal = lazy(() =>
 const MediaViewerModal = lazy(() =>
   import('./components/MediaViewerModal').then((m) => ({ default: m.MediaViewerModal }))
 );
+const MoveNotepadSheet = lazy(() =>
+  import('./components/MoveNotepadSheet').then((m) => ({ default: m.MoveNotepadSheet }))
+);
 const MoveSheet = lazy(() =>
   import('./components/MoveSheet').then((m) => ({ default: m.MoveSheet }))
 );
@@ -159,6 +162,8 @@ import {
   updateNotepad,
   updateNotepadPinned,
   updateNotepadPrivacyMode,
+  updateNotepadSections,
+  updateNotesSectionBatch,
   updateNoteText,
   updateVaultDriveFolderId,
   updateVaultPin,
@@ -175,6 +180,7 @@ import {
 } from './lib/links';
 import { hasCodeBlock } from './lib/markdown';
 import { measureMediaDimensions } from './lib/mediaUtils';
+import { computeNotepadMergePlan } from './lib/notepadSections';
 import {
   consumeStagedPwaShares,
   enqueueMediaBlob,
@@ -191,6 +197,7 @@ import type {
   DesignDraftPayload,
   NoteAttachment,
   Notepad,
+  NotepadSection,
   NotepadsViewMode,
   NoteItem,
   NoteRevision,
@@ -241,6 +248,8 @@ function NoteyShell() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('holding');
   const [activeNotepadId, setActiveNotepadId] = useState<string>(HOLDING_AREA_ID);
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
+  const pendingSectionIdOnSwitchRef = useRef<string | null>(null);
   const [mobileShowStream, setMobileShowStream] = useState(false);
 
   const [notes, setNotes] = useState<NoteItem[]>([]);
@@ -367,6 +376,17 @@ function NoteyShell() {
   const [moveTargetNotes, setMoveTargetNotes] = useState<NoteItem[]>([]);
   const [padPickerMode, setPadPickerMode] = useState<PadPickerMode>('move');
   const [movingNote, setMovingNote] = useState(false);
+
+  const [mergeSourcePad, setMergeSourcePad] = useState<Notepad | null>(null);
+  const [mergeSourceNotes, setMergeSourceNotes] = useState<NoteItem[]>([]);
+  const [mergeSourceLoading, setMergeSourceLoading] = useState(false);
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const [removeEmptyPadPrompt, setRemoveEmptyPadPrompt] = useState<{
+    sourcePad: Notepad;
+    targetPadName: string;
+    movedCount: number;
+  } | null>(null);
+  const [removingEmptyPad, setRemovingEmptyPad] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportBusyFormat, setExportBusyFormat] = useState<'json' | 'markdown' | null>(null);
@@ -572,6 +592,11 @@ function NoteyShell() {
     activeTabRef.current = activeTab;
     activeNotepadIdRef.current = activeNotepadId;
   }, [activeTab, activeNotepadId]);
+
+  useEffect(() => {
+    setActiveSectionId(pendingSectionIdOnSwitchRef.current);
+    pendingSectionIdOnSwitchRef.current = null;
+  }, [activeNotepadId]);
 
   // Theme sync (light / dark / system) + persist for pre-paint script
   useEffect(() => {
@@ -790,6 +815,14 @@ function NoteyShell() {
       }
       if (pendingPublishDesign) {
         setPendingPublishDesign(null);
+        return true;
+      }
+      if (removeEmptyPadPrompt) {
+        if (!removingEmptyPad) setRemoveEmptyPadPrompt(null);
+        return true;
+      }
+      if (mergeSourcePad) {
+        if (!mergeBusy) setMergeSourcePad(null);
         return true;
       }
       if (moveTargetNotes.length > 0) {
@@ -1333,9 +1366,11 @@ function NoteyShell() {
       targetNotepadId: string,
       text: string,
       files: File[],
-      source: NoteSource = 'composer'
+      source: NoteSource = 'composer',
+      sectionId?: string
     ) => {
       if (!user || !settings) return;
+      const cleanSectionId = sectionId && sectionId.trim().length > 0 ? sectionId : undefined;
       const noteId = generateSafeId('nt');
       const links = extractLinks(text);
       const attachments: NoteAttachment[] = [];
@@ -1351,6 +1386,7 @@ function NoteyShell() {
           if (remainder.length > 0) {
             batchInputs.push({
               notepadId: targetNotepadId,
+              ...(cleanSectionId ? { sectionId: cleanSectionId } : {}),
               text: remainder,
               links: [],
               attachments: [],
@@ -1372,6 +1408,7 @@ function NoteyShell() {
             }
             batchInputs.push({
               notepadId: targetNotepadId,
+              ...(cleanSectionId ? { sectionId: cleanSectionId } : {}),
               text: url,
               links: [url],
               attachments: [],
@@ -1491,6 +1528,7 @@ function NoteyShell() {
       const created = await createNote(user.uid, {
         id: noteId,
         notepadId: targetNotepadId,
+        ...(cleanSectionId ? { sectionId: cleanSectionId } : {}),
         text,
         links,
         attachments,
@@ -2064,6 +2102,299 @@ function NoteyShell() {
     }
   };
 
+  const handleSaveSections = useCallback(
+    async (padId: string, nextSections: NotepadSection[], deletedSectionId?: string) => {
+      if (!user) return;
+      try {
+        const saved = await updateNotepadSections(user.uid, padId, nextSections);
+        setNotepads((prev) =>
+          prev.map((p) =>
+            p.id === padId
+              ? { ...p, sections: saved.length > 0 ? saved : undefined, updatedAt: Date.now() }
+              : p
+          )
+        );
+        if (deletedSectionId) {
+          const candidates =
+            activeNotepadIdRef.current === padId && !notesHasMore
+              ? notes
+              : await fetchAllNotesInNotepad(user.uid, padId);
+          const affectedIds = candidates
+            .filter((n) => n.sectionId === deletedSectionId)
+            .map((n) => n.id);
+          if (affectedIds.length > 0) {
+            await updateNotesSectionBatch(user.uid, affectedIds, null);
+          }
+          const stripDeletedSection = (list: NoteItem[]) =>
+            list.map((n) => {
+              if (n.notepadId === padId && n.sectionId === deletedSectionId) {
+                const { sectionId: _removed, ...rest } = n;
+                return rest;
+              }
+              return n;
+            });
+          setNotes(stripDeletedSection);
+          setUnlockedNotesCache(stripDeletedSection);
+          setGalleryPrivateNotes(stripDeletedSection);
+          setActiveSectionId((curr) => (curr === deletedSectionId ? null : curr));
+          showToast('Section removed · notes kept in All');
+        } else {
+          showToast('Sections saved');
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update sections.');
+      }
+    },
+    [user, notes, notesHasMore, showToast]
+  );
+
+  const handleOpenMergeNotepad = useCallback(
+    async (sourcePad: Notepad) => {
+      if (!user || sourcePad.isSystemHolding) return;
+      setNotepadEditorOpen(false);
+      setEditingNotepad(null);
+      setMergeSourcePad(sourcePad);
+      setMergeSourceNotes([]);
+      setMergeSourceLoading(true);
+      try {
+        const allNotes =
+          activeNotepadIdRef.current === sourcePad.id && !notesHasMore
+            ? notes
+            : await fetchAllNotesInNotepad(user.uid, sourcePad.id);
+        setMergeSourceNotes(allNotes);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not load notepad notes.');
+        setMergeSourcePad(null);
+      } finally {
+        setMergeSourceLoading(false);
+      }
+    },
+    [user, notes, notesHasMore, showToast]
+  );
+
+  const handleConfirmMergeNotepad = useCallback(
+    async (targetPadId: string, keepSourceColor: boolean) => {
+      if (!user || !mergeSourcePad || mergeBusy) return;
+      const targetPad = notepadsById[targetPadId];
+      if (!targetPad || targetPad.isSystemHolding || targetPad.id === mergeSourcePad.id) return;
+
+      const plan = computeNotepadMergePlan({
+        sourcePad: mergeSourcePad,
+        sourceNotes: mergeSourceNotes,
+        targetPad,
+        keepSourceColor,
+      });
+      if (!plan.canFit) {
+        showToast(
+          `Not enough section slots in ${targetPad.name} (${plan.availableSlots} left, ${plan.requiredSlots} needed).`
+        );
+        return;
+      }
+
+      setMergeBusy(true);
+      try {
+        // Persist target sections first so moved notes never reference a missing tab.
+        const savedSections = await updateNotepadSections(
+          user.uid,
+          targetPad.id,
+          plan.nextTargetSections
+        );
+
+        const groupedIds = new Map<string, string[]>();
+        const updatedNotes: NoteItem[] = [];
+        const movedIdSet = new Set<string>();
+        for (const note of mergeSourceNotes) {
+          movedIdSet.add(note.id);
+          const destSectionId =
+            note.sectionId && plan.sectionIdMap[note.sectionId]
+              ? plan.sectionIdMap[note.sectionId]
+              : plan.unsectionedTargetSectionId;
+          const bucketKey = destSectionId || '';
+          const bucket = groupedIds.get(bucketKey);
+          if (bucket) {
+            bucket.push(note.id);
+          } else {
+            groupedIds.set(bucketKey, [note.id]);
+          }
+          const { sectionId: _oldSec, ...rest } = note;
+          updatedNotes.push({
+            ...rest,
+            notepadId: targetPad.id,
+            ...(destSectionId ? { sectionId: destSectionId } : {}),
+          });
+        }
+
+        await Promise.all(
+          Array.from(groupedIds.entries()).map(([secKey, ids]) =>
+            moveNotesBatch(user.uid, ids, targetPad.id, secKey || null)
+          )
+        );
+
+        setNotepads((prev) =>
+          prev.map((p) =>
+            p.id === targetPad.id
+              ? { ...p, sections: savedSections.length > 0 ? savedSections : undefined, updatedAt: Date.now() }
+              : p
+          )
+        );
+
+        const isTargetStandard = targetPad.privacyMode === 'standard';
+        setUnlockedNotesCache((prev) => {
+          const without = prev.filter((n) => !movedIdSet.has(n.id));
+          return isTargetStandard
+            ? [...updatedNotes, ...without].sort((a, b) => b.createdAt - a.createdAt)
+            : without;
+        });
+        setGalleryPrivateNotes((prev) => {
+          const without = prev.filter((n) => !movedIdSet.has(n.id));
+          return !isTargetStandard && isPrivateRevealed
+            ? [...updatedNotes, ...without].sort((a, b) => b.createdAt - a.createdAt)
+            : without;
+        });
+        adjustNoteCounts({
+          [mergeSourcePad.id]: -mergeSourceNotes.length,
+          [targetPad.id]: mergeSourceNotes.length,
+        });
+
+        const sourceSnapshot = mergeSourcePad;
+        const movedCount = mergeSourceNotes.length;
+        setMergeSourcePad(null);
+        setMergeSourceNotes([]);
+
+        pendingSectionIdOnSwitchRef.current =
+          plan.newSections.length === 1 ? plan.firstCreatedSectionId : null;
+        setActiveNotepadId(targetPad.id);
+        setActiveTab('notepads');
+        setMobileShowStream(true);
+
+        setRemoveEmptyPadPrompt({
+          sourcePad: sourceSnapshot,
+          targetPadName: targetPad.name,
+          movedCount,
+        });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not move notepad.');
+      } finally {
+        setMergeBusy(false);
+      }
+    },
+    [
+      user,
+      mergeSourcePad,
+      mergeSourceNotes,
+      mergeBusy,
+      notepadsById,
+      isPrivateRevealed,
+      adjustNoteCounts,
+      showToast,
+    ]
+  );
+
+  const handleConfirmRemoveEmptyPad = useCallback(async () => {
+    if (!user || !removeEmptyPadPrompt || removingEmptyPad) return;
+    const { sourcePad } = removeEmptyPadPrompt;
+    setRemovingEmptyPad(true);
+    try {
+      await deleteNotepadAndNotes(user.uid, sourcePad.id, []);
+      setNotepads((prev) => prev.filter((p) => p.id !== sourcePad.id));
+      fetchedCountIdsRef.current.delete(sourcePad.id);
+      setNoteCountsById((prev) => {
+        if (!(sourcePad.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[sourcePad.id];
+        return next;
+      });
+      setRemoveEmptyPadPrompt(null);
+      showToast(`Removed empty "${sourcePad.name}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not remove empty notepad.');
+    } finally {
+      setRemovingEmptyPad(false);
+    }
+  }, [user, removeEmptyPadPrompt, removingEmptyPad, showToast]);
+
+  const handlePromoteSection = useCallback(
+    async (parentPad: Notepad, section: NotepadSection) => {
+      if (!user || parentPad.isSystemHolding) return;
+      try {
+        const allParentNotes =
+          activeNotepadIdRef.current === parentPad.id && !notesHasMore
+            ? notes
+            : await fetchAllNotesInNotepad(user.uid, parentPad.id);
+        const sectionNotes = allParentNotes.filter((n) => n.sectionId === section.id);
+        const sectionNoteIds = sectionNotes.map((n) => n.id);
+        const sectionIdSet = new Set(sectionNoteIds);
+
+        const maxOrder = notepads.reduce((m, p) => Math.max(m, p.sortOrder), 0);
+        const created = await createNotepad(user.uid, {
+          name: section.name,
+          color: section.color || parentPad.color,
+          privacyMode: parentPad.privacyMode,
+          keepRevisionHistory: Boolean(parentPad.keepRevisionHistory),
+          sortOrder: maxOrder + 1,
+        });
+
+        if (sectionNoteIds.length > 0) {
+          await moveNotesBatch(user.uid, sectionNoteIds, created.id, null);
+        }
+
+        const remainingSections = (parentPad.sections || [])
+          .filter((s) => s.id !== section.id)
+          .map((s, idx) => ({ ...s, sortOrder: idx }));
+        const savedSections = await updateNotepadSections(user.uid, parentPad.id, remainingSections);
+
+        setNotepads((prev) => [
+          ...prev.map((p) =>
+            p.id === parentPad.id
+              ? { ...p, sections: savedSections.length > 0 ? savedSections : undefined, updatedAt: Date.now() }
+              : p
+          ),
+          created,
+        ]);
+
+        if (parentPad.privacyMode !== 'standard' && unlockedNotepadIds.has(parentPad.id)) {
+          setUnlockedNotepadIds((prev) => {
+            const next = new Set(prev);
+            next.add(created.id);
+            return next;
+          });
+        }
+
+        const promoteNoteUpdate = (list: NoteItem[]) =>
+          list.map((n) => {
+            if (!sectionIdSet.has(n.id)) return n;
+            const { sectionId: _oldSec, ...rest } = n;
+            return { ...rest, notepadId: created.id };
+          });
+        setUnlockedNotesCache(promoteNoteUpdate);
+        setGalleryPrivateNotes(promoteNoteUpdate);
+        setNotes((prev) => prev.filter((n) => !sectionIdSet.has(n.id)));
+
+        fetchedCountIdsRef.current.add(created.id);
+        setNoteCountsById((prev) => ({
+          ...prev,
+          [created.id]: sectionNotes.length,
+          ...(parentPad.id in prev
+            ? { [parentPad.id]: Math.max(0, prev[parentPad.id] - sectionNotes.length) }
+            : {}),
+        }));
+
+        pendingSectionIdOnSwitchRef.current = null;
+        setActiveNotepadId(created.id);
+        setActiveTab('notepads');
+        setMobileShowStream(true);
+        showToast(
+          sectionNotes.length > 0
+            ? `Created "${created.name}" (${sectionNotes.length} note${sectionNotes.length === 1 ? '' : 's'})`
+            : `Created "${created.name}"`
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not create notepad from section.');
+      }
+    },
+    [user, notes, notesHasMore, notepads, unlockedNotepadIds, showToast]
+  );
+
   const isDriveFileReferencedElsewhere = useCallback(
     (driveFileId: string, excludingNoteIds: string | Set<string>): boolean => {
       const excluded =
@@ -2366,19 +2697,46 @@ function NoteyShell() {
       if (!user || movedNotes.length === 0) return;
       const movedIds = movedNotes.map((n) => n.id);
       const movedIdSet = new Set(movedIds);
+      const samePad = movedNotes.every((n) => n.notepadId === targetNotepadId);
       try {
-        if (movedIds.length === 1) {
-          await moveNoteToNotepad(user.uid, movedIds[0], previousNotepadId);
-        } else {
-          await moveNotesBatch(user.uid, movedIds, previousNotepadId);
+        const groups = new Map<string, { notepadId: string; sectionId: string | null; ids: string[] }>();
+        for (const n of movedNotes) {
+          const prevSec = n.sectionId ?? null;
+          const key = `${n.notepadId}::${prevSec ?? ''}`;
+          const existing = groups.get(key);
+          if (existing) {
+            existing.ids.push(n.id);
+          } else {
+            groups.set(key, { notepadId: n.notepadId, sectionId: prevSec, ids: [n.id] });
+          }
         }
-        const restoredList = movedNotes.map((n) => ({ ...n, notepadId: previousNotepadId }));
+        await Promise.all(
+          Array.from(groups.values()).map((g) => {
+            if (g.notepadId === targetNotepadId) {
+              return updateNotesSectionBatch(user.uid, g.ids, g.sectionId);
+            }
+            if (g.ids.length === 1) {
+              return moveNoteToNotepad(user.uid, g.ids[0], g.notepadId, g.sectionId);
+            }
+            return moveNotesBatch(user.uid, g.ids, g.notepadId, g.sectionId);
+          })
+        );
+        const restoredById = new Map(movedNotes.map((n) => [n.id, n]));
+        if (samePad) {
+          const restoreInPlace = (list: NoteItem[]) =>
+            list.map((n) => restoredById.get(n.id) ?? n);
+          setNotes(restoreInPlace);
+          setUnlockedNotesCache(restoreInPlace);
+          setGalleryPrivateNotes(restoreInPlace);
+          showToast('Move undone');
+          return;
+        }
         if (activeNotepadIdRef.current === targetNotepadId) {
           setNotes((prev) => prev.filter((n) => !movedIdSet.has(n.id)));
         } else if (activeNotepadIdRef.current === previousNotepadId) {
           setNotes((prev) => {
             const existing = new Set(prev.map((n) => n.id));
-            const toAdd = restoredList.filter((n) => !existing.has(n.id));
+            const toAdd = movedNotes.filter((n) => !existing.has(n.id));
             if (toAdd.length === 0) return prev;
             return [...prev, ...toAdd].sort((a, b) => a.createdAt - b.createdAt);
           });
@@ -2389,20 +2747,22 @@ function NoteyShell() {
         setUnlockedNotesCache((prev) => {
           const without = prev.filter((n) => !movedIdSet.has(n.id));
           return isPrevStandard
-            ? [...restoredList, ...without].sort((a, b) => b.createdAt - a.createdAt)
+            ? [...movedNotes, ...without].sort((a, b) => b.createdAt - a.createdAt)
             : without;
         });
         setGalleryPrivateNotes((prev) => {
           const without = prev.filter((n) => !movedIdSet.has(n.id));
           return !isPrevStandard && isPrivateRevealed
-            ? [...restoredList, ...without].sort((a, b) => b.createdAt - a.createdAt)
+            ? [...movedNotes, ...without].sort((a, b) => b.createdAt - a.createdAt)
             : without;
         });
-        const moveUndoDeltas: Record<string, number> = {
-          [targetNotepadId]: -movedNotes.length,
-          [previousNotepadId]: (previousNotepadId === targetNotepadId ? -movedNotes.length : 0) + movedNotes.length,
-        };
-        if (previousNotepadId !== targetNotepadId) {
+        const moveUndoDeltas: Record<string, number> = {};
+        for (const n of movedNotes) {
+          if (n.notepadId === targetNotepadId) continue;
+          moveUndoDeltas[targetNotepadId] = (moveUndoDeltas[targetNotepadId] || 0) - 1;
+          moveUndoDeltas[n.notepadId] = (moveUndoDeltas[n.notepadId] || 0) + 1;
+        }
+        if (Object.keys(moveUndoDeltas).length > 0) {
           adjustNoteCounts(moveUndoDeltas);
         }
         showToast('Move undone');
@@ -2413,14 +2773,32 @@ function NoteyShell() {
     [user, notepadsById, isPrivateRevealed, adjustNoteCounts, showToast]
   );
 
-  const handleMoveNote = async (targetNotepadId: string) => {
+  const handleMoveNote = async (targetNotepadId: string, targetSectionId?: string | null) => {
     if (!user || moveTargetNotes.length === 0) return;
     setMovingNote(true);
     const sourceNotes = moveTargetNotes;
     const targetPad = notepadsById[targetNotepadId];
-    const displayLabel = targetPad?.name || 'notepad';
+    const cleanSectionId =
+      typeof targetSectionId === 'string' && targetSectionId.trim().length > 0
+        ? targetSectionId
+        : null;
+    const targetSectionName = cleanSectionId
+      ? targetPad?.sections?.find((s) => s.id === cleanSectionId)?.name
+      : undefined;
+    const displayLabel = targetSectionName
+      ? `${targetPad?.name || 'notepad'} · ${targetSectionName}`
+      : targetPad?.name || 'notepad';
     const isTargetStandard =
       !targetPad || targetPad.isSystemHolding || targetPad.privacyMode === 'standard';
+
+    const withTargetPlacement = (n: NoteItem): NoteItem => {
+      const { sectionId: _prevSec, ...rest } = n;
+      return {
+        ...rest,
+        notepadId: targetNotepadId,
+        ...(cleanSectionId ? { sectionId: cleanSectionId } : {}),
+      };
+    };
 
     try {
       if (padPickerMode === 'copy_to_draft') {
@@ -2430,6 +2808,7 @@ function NoteyShell() {
           const skippedCount = sourceNote.attachments.length - syncedAttachments.length;
           const created = await createNote(user.uid, {
             notepadId: targetNotepadId,
+            ...(cleanSectionId ? { sectionId: cleanSectionId } : {}),
             text: sourceNote.text,
             links: sourceNote.links,
             deadLinks: sourceNote.deadLinks,
@@ -2479,6 +2858,7 @@ function NoteyShell() {
         const skippedAttachments = totalAttachmentCount - combinedAttachments.length;
         const created = await createNote(user.uid, {
           notepadId: targetNotepadId,
+          ...(cleanSectionId ? { sectionId: cleanSectionId } : {}),
           text: combinedText,
           links: combinedLinks,
           deadLinks: combinedDeadLinks,
@@ -2510,10 +2890,37 @@ function NoteyShell() {
       const previousNotepadId = sourceNotes[0].notepadId;
       const movedIds = sourceNotes.map((n) => n.id);
       const movedIdSet = new Set(movedIds);
+      const isSameNotepad = sourceNotes.every((n) => n.notepadId === targetNotepadId);
+
+      if (isSameNotepad) {
+        await updateNotesSectionBatch(user.uid, movedIds, cleanSectionId);
+        const updatePlacement = (list: NoteItem[]) =>
+          list.map((n) => (movedIdSet.has(n.id) ? withTargetPlacement(n) : n));
+        setNotes(updatePlacement);
+        setUnlockedNotesCache(updatePlacement);
+        setGalleryPrivateNotes(updatePlacement);
+        setMoveTargetNotes([]);
+        const moveNoun = sourceNotes.every((n) => isStandaloneLinkNote(n).isLinkOnly) ? 'links' : 'items';
+        const sectionToastLabel = targetSectionName ? targetSectionName : 'All (no section)';
+        showToast(
+          sourceNotes.length > 1
+            ? `Moved ${sourceNotes.length} ${moveNoun} to ${sectionToastLabel}`
+            : `Moved to ${sectionToastLabel}`,
+          {
+            actionLabel: 'Undo',
+            durationMs: 6000,
+            onAction: () => {
+              void handleUndoMoveNotes(sourceNotes, previousNotepadId, targetNotepadId);
+            },
+          }
+        );
+        return;
+      }
+
       if (movedIds.length === 1) {
-        await moveNoteToNotepad(user.uid, movedIds[0], targetNotepadId);
+        await moveNoteToNotepad(user.uid, movedIds[0], targetNotepadId, cleanSectionId);
       } else {
-        await moveNotesBatch(user.uid, movedIds, targetNotepadId);
+        await moveNotesBatch(user.uid, movedIds, targetNotepadId, cleanSectionId);
       }
       const moveDeltas: Record<string, number> = {};
       for (const n of sourceNotes) {
@@ -2522,13 +2929,11 @@ function NoteyShell() {
         moveDeltas[targetNotepadId] = (moveDeltas[targetNotepadId] || 0) + 1;
       }
       adjustNoteCounts(moveDeltas);
-      const movedUpdated = sourceNotes.map((n) => ({ ...n, notepadId: targetNotepadId }));
+      const movedUpdated = sourceNotes.map(withTargetPlacement);
       setNotes((prev) => prev.filter((n) => !movedIdSet.has(n.id)));
       setUnlockedNotesCache((prev) =>
         isTargetStandard
-          ? prev.map((n) =>
-              movedIdSet.has(n.id) ? { ...n, notepadId: targetNotepadId } : n
-            )
+          ? prev.map((n) => (movedIdSet.has(n.id) ? withTargetPlacement(n) : n))
           : prev.filter((n) => !movedIdSet.has(n.id))
       );
       setGalleryPrivateNotes((prev) => {
@@ -2536,9 +2941,7 @@ function NoteyShell() {
           return prev.filter((n) => !movedIdSet.has(n.id));
         }
         const existing = new Set(prev.map((n) => n.id));
-        const updated = prev.map((n) =>
-          movedIdSet.has(n.id) ? { ...n, notepadId: targetNotepadId } : n
-        );
+        const updated = prev.map((n) => (movedIdSet.has(n.id) ? withTargetPlacement(n) : n));
         const missing = movedUpdated.filter((n) => !existing.has(n.id));
         return missing.length > 0 ? [...missing, ...updated] : updated;
       });
@@ -2934,7 +3337,7 @@ function NoteyShell() {
   );
 
   const handleConfirmPublishToNotepad = useCallback(
-    async (targetNotepadId: string) => {
+    async (targetNotepadId: string, targetSectionId?: string | null) => {
       if (!user || !pendingPublishDesign || publishingDesignBusy) return;
       const targetPad = notepadsById[targetNotepadId];
       if (!targetPad) return;
@@ -2950,7 +3353,13 @@ function NoteyShell() {
           layerNames: payload.layers.map((l) => l.name),
         });
 
-        const createdNote = await sendNoteToPad(targetNotepadId, summary, [file], 'composer');
+        const createdNote = await sendNoteToPad(
+          targetNotepadId,
+          summary,
+          [file],
+          'composer',
+          targetSectionId || undefined
+        );
         const publishedAt = Date.now();
         await updateDesignDraftMeta(user.uid, meta.id, {
           status: 'published',
@@ -4030,9 +4439,24 @@ function NoteyShell() {
             onRequestDeleteNotepad={() =>
               setConfirmDelete({ type: 'notepad', notepad: activeNotepad })
             }
+            onRequestMergeIntoNotepad={
+              activeNotepad.isSystemHolding
+                ? undefined
+                : () => void handleOpenMergeNotepad(activeNotepad)
+            }
             onLoadMore={() => void handleLoadMoreNotes()}
-            onSendNote={async (text, files) => {
-              await sendNoteToPad(activeNotepad.id, text, files, 'composer');
+            activeSectionId={activeSectionId}
+            onSelectSection={setActiveSectionId}
+            onSaveSections={(nextSections, deletedSectionId) =>
+              handleSaveSections(activeNotepad.id, nextSections, deletedSectionId)
+            }
+            onPromoteSection={
+              activeNotepad.isSystemHolding
+                ? undefined
+                : (section) => handlePromoteSection(activeNotepad, section)
+            }
+            onSendNote={async (text, files, sectionId) => {
+              await sendNoteToPad(activeNotepad.id, text, files, 'composer', sectionId);
             }}
             onSaveEditNote={async (noteId, text) => {
               const existingNote = notes.find((n) => n.id === noteId);
@@ -4199,10 +4623,38 @@ function NoteyShell() {
             defaultPadType={notepadEditorDefaultType}
             busy={savingNotepad}
             onSave={(data) => void handleSaveNotepad(data)}
+            onRequestMergeIntoNotepad={
+              editingNotepad && !editingNotepad.isSystemHolding
+                ? () => void handleOpenMergeNotepad(editingNotepad)
+                : undefined
+            }
             onClose={() => {
               setNotepadEditorOpen(false);
               setEditingNotepad(null);
               setNotepadEditorDefaultType('standard');
+            }}
+          />
+        </Suspense>
+      )}
+
+      {Boolean(mergeSourcePad) && (
+        <Suspense fallback={null}>
+          <MoveNotepadSheet
+            open={Boolean(mergeSourcePad)}
+            sourcePad={mergeSourcePad}
+            sourceNotes={mergeSourceNotes}
+            loadingSourceNotes={mergeSourceLoading}
+            notepads={notepads}
+            isPrivateRevealed={isPrivateRevealed}
+            busy={mergeBusy}
+            onConfirmMerge={(targetPadId, keepSourceColor) =>
+              handleConfirmMergeNotepad(targetPadId, keepSourceColor)
+            }
+            onClose={() => {
+              if (!mergeBusy) {
+                setMergeSourcePad(null);
+                setMergeSourceNotes([]);
+              }
             }}
           />
         </Suspense>
@@ -4235,7 +4687,7 @@ function NoteyShell() {
             hasPinConfigured={hasPinConfigured}
             busy={publishingDesignBusy}
             zIndexClass="z-[90]"
-            onMove={(padId) => void handleConfirmPublishToNotepad(padId)}
+            onMove={(padId, secId) => void handleConfirmPublishToNotepad(padId, secId)}
             onRequestRevealPin={openRevealPinPrompt}
             onClose={() => {
               if (!publishingDesignBusy) setPendingPublishDesign(null);
@@ -4257,11 +4709,12 @@ function NoteyShell() {
                   'Note'
             }
             currentNotepadId={moveTargetNotes[0]?.notepadId || activeNotepadId}
+            currentSectionId={moveTargetNotes[0]?.sectionId}
             notepads={notepads}
             isPrivateRevealed={isPrivateRevealed}
             hasPinConfigured={hasPinConfigured}
             busy={movingNote}
-            onMove={(padId) => void handleMoveNote(padId)}
+            onMove={(padId, secId) => void handleMoveNote(padId, secId)}
             onCreateDraftPad={() => {
               setMoveTargetNotes([]);
               setEditingNotepad(null);
@@ -4327,6 +4780,7 @@ function NoteyShell() {
             onExportBackup={(format) => void handleExportBackup(format)}
             onSignOut={() => {
               flushPendingNoteDelete();
+              setActiveSectionId(null);
               void signOutNotey().then(() => {
                 if (Capacitor.isNativePlatform()) {
                   setMobileShowStream(false);
@@ -4378,6 +4832,35 @@ function NoteyShell() {
             busy={deletingBusy}
             onConfirm={() => void handleExecuteConfirmedDelete()}
             onCancel={() => setConfirmDelete(null)}
+          />
+        </Suspense>
+      )}
+
+      {Boolean(removeEmptyPadPrompt) && (
+        <Suspense fallback={null}>
+          <ConfirmModal
+            open={Boolean(removeEmptyPadPrompt)}
+            title={`Remove empty "${removeEmptyPadPrompt?.sourcePad.name || ''}"?`}
+            description={`Moved ${removeEmptyPadPrompt?.movedCount || 0} note${
+              removeEmptyPadPrompt?.movedCount === 1 ? '' : 's'
+            } into ${removeEmptyPadPrompt?.targetPadName || 'the target notepad'}. Remove the now-empty "${
+              removeEmptyPadPrompt?.sourcePad.name || ''
+            }" notepad, or keep it in your list?`}
+            confirmLabel="Remove notepad"
+            cancelLabel="Keep empty"
+            destructive
+            busy={removingEmptyPad}
+            onConfirm={() => void handleConfirmRemoveEmptyPad()}
+            onCancel={() => {
+              if (removingEmptyPad) return;
+              const prompt = removeEmptyPadPrompt;
+              setRemoveEmptyPadPrompt(null);
+              if (prompt) {
+                showToast(
+                  `Moved ${prompt.movedCount} note${prompt.movedCount === 1 ? '' : 's'} · kept empty "${prompt.sourcePad.name}"`
+                );
+              }
+            }}
           />
         </Suspense>
       )}

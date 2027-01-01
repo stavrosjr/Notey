@@ -212,6 +212,13 @@ export interface VaultSettings {
   updatedAt: number;
 }
 
+export interface NotepadSection {
+  id: string;
+  name: string;
+  color?: string;
+  sortOrder: number;
+}
+
 export interface Notepad {
   id: string;
   ownerUid: string;
@@ -221,6 +228,7 @@ export interface Notepad {
   keepRevisionHistory?: boolean;
   isPinned?: boolean;
   isSystemHolding: boolean;
+  sections?: NotepadSection[];
   sortOrder: number;
   createdAt: number;
   updatedAt: number;
@@ -249,6 +257,7 @@ export interface NoteItem {
   id: string;
   ownerUid: string;
   notepadId: string;
+  sectionId?: string;
   text: string;
   links: string[];
   deadLinks?: string[];
