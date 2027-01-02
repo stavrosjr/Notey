@@ -1,8 +1,9 @@
 /* Notey Web Share Target Service Worker Handler */
 const NOTEY_DB_NAME = 'notey-offline-vault';
-const NOTEY_DB_VERSION = 1;
+const NOTEY_DB_VERSION = 2;
 const NOTEY_MEDIA_STORE = 'mediaQueue';
 const NOTEY_SHARE_STORE = 'pwaShares';
+const NOTEY_DESIGN_STORE = 'designDrafts';
 
 function openNoteyDb() {
   return new Promise((resolve, reject) => {
@@ -16,6 +17,10 @@ function openNoteyDb() {
       }
       if (!db.objectStoreNames.contains(NOTEY_SHARE_STORE)) {
         db.createObjectStore(NOTEY_SHARE_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(NOTEY_DESIGN_STORE)) {
+        const designStore = db.createObjectStore(NOTEY_DESIGN_STORE, { keyPath: 'id' });
+        designStore.createIndex('ownerUid', 'ownerUid', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);

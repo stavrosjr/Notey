@@ -31,6 +31,7 @@ const DesignsView = lazy(() =>
 const DrawingPadModal = lazy(() =>
   import('./components/DrawingPadModal').then((m) => ({ default: m.DrawingPadModal }))
 );
+import type { DrawingInitialImage } from './components/DrawingPadModal';
 const MediaViewerModal = lazy(() =>
   import('./components/MediaViewerModal').then((m) => ({ default: m.MediaViewerModal }))
 );
@@ -108,6 +109,7 @@ import {
   findOrCreateVaultFolder,
   uploadBlobToDrive,
 } from './lib/drive';
+import { getCachedImageBlob, putCachedImageBlob } from './lib/imageCache';
 import {
   buildPublishedDesignSummary,
   createEmptyDesignPayload,
@@ -143,6 +145,7 @@ import {
   fetchAllNotesInNotepad,
   fetchNoteCountsForNotepads,
   fetchUnlockedNotesForSearchAndGallery,
+  getNoteById,
   listDesignDrafts,
   listNotepads,
   listNotesForNotepad,
@@ -164,6 +167,7 @@ import {
   updateNotepadPrivacyMode,
   updateNotepadSections,
   updateNotesSectionBatch,
+  updateNoteRevisions,
   updateNoteText,
   updateVaultDriveFolderId,
   updateVaultPin,
@@ -185,6 +189,7 @@ import {
   consumeStagedPwaShares,
   enqueueMediaBlob,
   getLocalDesignDraft,
+  getQueuedMediaItem,
   listQueuedMediaForUser,
   removeQueuedMedia,
   removeQueuedMediaForNote,
@@ -279,6 +284,10 @@ function NoteyShell() {
     file: File;
   } | null>(null);
   const [publishingDesignBusy, setPublishingDesignBusy] = useState(false);
+  const [editingImage, setEditingImage] = useState<{
+    note: NoteItem;
+    initialImage: DrawingInitialImage;
+  } | null>(null);
 
   const [padsViewMode, setPadsViewMode] = useState<NotepadsViewMode>(() => {
     try {
@@ -339,6 +348,7 @@ function NoteyShell() {
   const streamBackHandlerRef = useRef<(() => boolean) | null>(null);
   const designsBackHandlerRef = useRef<(() => boolean) | null>(null);
   const designPadBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const imageEditBackHandlerRef = useRef<(() => boolean) | null>(null);
   const navHistoryRef = useRef<
     { tab: ActiveTab; notepadId: string; mobileShowStream: boolean }[]
   >([]);
@@ -803,6 +813,13 @@ function NoteyShell() {
     () => {
       if (confirmDelete) {
         setConfirmDelete(null);
+        return true;
+      }
+      if (editingImage) {
+        if (imageEditBackHandlerRef.current?.()) {
+          return true;
+        }
+        setEditingImage(null);
         return true;
       }
       if (viewerTarget) {
@@ -1276,12 +1293,23 @@ function NoteyShell() {
     }
   }, [user, activeTab, loadDesignDrafts]);
 
-  const flushMediaQueue = useCallback(async () => {
-    if (!user || !settings || !driveConnected || !isOnline || flushingQueue) return;
+  const flushMediaQueue = useCallback(async (opts?: { manual?: boolean }) => {
+    if (!user || !settings || flushingQueue) return;
+    if (!isOnline) {
+      if (opts?.manual) showToast('You are offline — queued files will upload when back online.');
+      return;
+    }
+    if (!driveConnected) {
+      if (opts?.manual) showToast('Connect Google Drive in Settings to upload queued files.');
+      return;
+    }
     setFlushingQueue(true);
     try {
       const queued = await listQueuedMediaForUser(user.uid);
-      if (queued.length === 0) return;
+      if (queued.length === 0) {
+        if (opts?.manual) showToast('No queued local files found to upload.');
+        return;
+      }
 
       let folderId = settings.driveFolderId;
       folderId = await findOrCreateVaultFolder(folderId);
@@ -1291,6 +1319,7 @@ function NoteyShell() {
       }
 
       let syncedCount = 0;
+      let lastError: string | null = null;
       for (const item of queued) {
         await updateQueuedMediaStatus(item.id, 'uploading');
         try {
@@ -1304,27 +1333,53 @@ function NoteyShell() {
             }
           );
 
-          // Update note attachment metadata in Firestore cleanly
-          const noteSnap = notes.find((n) => n.id === item.noteId);
+          // Look up the note in local state first, then fall back to Firestore so
+          // uploads never get dropped when the user is viewing a different notepad.
+          const noteSnap =
+            notes.find((n) => n.id === item.noteId) ??
+            unlockedNotesCache.find((n) => n.id === item.noteId) ??
+            galleryPrivateNotes.find((n) => n.id === item.noteId) ??
+            (await getNoteById(user.uid, item.noteId));
+
           if (noteSnap) {
-            const nextAtts = noteSnap.attachments.map((att) =>
-              att.id === item.attachmentId
-                ? {
-                    ...att,
-                    driveFileId: uploaded.id,
-                    localQueueId: undefined,
-                    syncStatus: 'synced' as const,
-                    sizeBytes: uploaded.sizeBytes,
-                  }
-                : att
-            );
+            const nextAtts: NoteAttachment[] = noteSnap.attachments.map((att) => {
+              if (att.id !== item.attachmentId) return att;
+              const { localQueueId: _removed, ...rest } = att;
+              void _removed;
+              return {
+                ...rest,
+                driveFileId: uploaded.id,
+                syncStatus: 'synced' as const,
+                sizeBytes: uploaded.sizeBytes,
+              };
+            });
             await updateNoteAttachments(user.uid, item.noteId, nextAtts);
             setNotes((prev) =>
               prev.map((n) => (n.id === item.noteId ? { ...n, attachments: nextAtts } : n))
             );
+            setUnlockedNotesCache((prev) =>
+              prev.map((n) => (n.id === item.noteId ? { ...n, attachments: nextAtts } : n))
+            );
+            setGalleryPrivateNotes((prev) =>
+              prev.map((n) => (n.id === item.noteId ? { ...n, attachments: nextAtts } : n))
+            );
+            setViewerTarget((prev) => {
+              if (!prev || prev.note.id !== item.noteId) return prev;
+              const updatedAtt = nextAtts.find((a) => a.id === prev.attachment.id);
+              return updatedAtt
+                ? { note: { ...prev.note, attachments: nextAtts }, attachment: updatedAtt }
+                : prev;
+            });
           }
 
+          // Safe to remove local blob only after Firestore updated (or note was confirmed deleted).
           await removeQueuedMedia(item.id);
+          setUploadProgress((prev) => {
+            if (!(item.id in prev)) return prev;
+            const next = { ...prev };
+            delete next[item.id];
+            return next;
+          });
           syncedCount += 1;
         } catch (err) {
           if (err instanceof DriveUnauthorizedError || err instanceof DriveNotConnectedError) {
@@ -1332,16 +1387,16 @@ function NoteyShell() {
             showToast(err.message);
             break;
           }
-          await updateQueuedMediaStatus(
-            item.id,
-            'error',
-            err instanceof Error ? err.message : 'Upload failed'
-          );
+          const msg = err instanceof Error ? err.message : 'Upload failed';
+          lastError = msg;
+          await updateQueuedMediaStatus(item.id, 'error', msg);
         }
       }
       await refreshQueuedCount(user.uid);
       if (syncedCount > 0) {
         showToast(`Synced ${syncedCount} queued file${syncedCount === 1 ? '' : 's'} to Drive`);
+      } else if (lastError) {
+        showToast(lastError);
       }
     } catch (err) {
       if (err instanceof DriveUnauthorizedError) {
@@ -1352,7 +1407,18 @@ function NoteyShell() {
     } finally {
       setFlushingQueue(false);
     }
-  }, [user, settings, driveConnected, isOnline, flushingQueue, notes, refreshQueuedCount, showToast]);
+  }, [
+    user,
+    settings,
+    driveConnected,
+    isOnline,
+    flushingQueue,
+    notes,
+    unlockedNotesCache,
+    galleryPrivateNotes,
+    refreshQueuedCount,
+    showToast,
+  ]);
 
   // Automatically drain IndexedDB queue when Drive connects and app is online
   useEffect(() => {
@@ -1436,6 +1502,7 @@ function NoteyShell() {
       }
 
       let folderId = settings.driveFolderId;
+      let driveUploadError: string | null = null;
 
       if (limitedFiles.length > 0 && driveConnected && isOnline) {
         try {
@@ -1446,7 +1513,9 @@ function NoteyShell() {
           }
         } catch (err) {
           if (err instanceof DriveUnauthorizedError) {
-            showToast(err.message);
+            driveUploadError = err.message;
+          } else {
+            driveUploadError = err instanceof Error ? err.message : 'Could not access Google Drive folder.';
           }
           folderId = undefined;
         }
@@ -1456,6 +1525,10 @@ function NoteyShell() {
         const attId = generateSafeId('att');
         const kind = inferAttachmentKind(file.type || '', file.name);
         const dims = await measureMediaDimensions(file, kind);
+        const dimFields = {
+          ...(typeof dims.width === 'number' && dims.width > 0 ? { width: dims.width } : {}),
+          ...(typeof dims.height === 'number' && dims.height > 0 ? { height: dims.height } : {}),
+        };
 
         if (driveConnected && isOnline && folderId) {
           const tempQueueId = generateSafeId('q');
@@ -1476,15 +1549,16 @@ function NoteyShell() {
               sizeBytes: uploaded.sizeBytes,
               kind,
               driveFileId: uploaded.id,
-              width: dims.width,
-              height: dims.height,
+              ...dimFields,
               syncStatus: 'synced',
             });
             continue;
           } catch (err) {
             if (err instanceof DriveUnauthorizedError) {
               clearInMemoryDriveToken({ nextState: 'needs_reconnect' });
-              showToast('Drive session expired — file staged locally.');
+              driveUploadError = 'Drive session expired — file staged locally.';
+            } else {
+              driveUploadError = err instanceof Error ? err.message : 'Drive upload failed.';
             }
           }
         }
@@ -1501,8 +1575,7 @@ function NoteyShell() {
           mimeType: file.type || 'application/octet-stream',
           sizeBytes: file.size,
           kind,
-          width: dims.width,
-          height: dims.height,
+          ...dimFields,
           blob: file,
           status: 'queued',
           attempts: 0,
@@ -1515,8 +1588,7 @@ function NoteyShell() {
           sizeBytes: file.size,
           kind,
           localQueueId: queueId,
-          width: dims.width,
-          height: dims.height,
+          ...dimFields,
           syncStatus: 'queued',
         });
       }
@@ -1547,9 +1619,11 @@ function NoteyShell() {
       await refreshQueuedCount(user.uid);
       if (attachments.some((a) => a.syncStatus === 'queued')) {
         showToast(
-          driveConnected
-            ? 'Saved offline — queued for Drive upload'
-            : 'Saved locally — connect Drive to sync media'
+          driveUploadError
+            ? `Saved locally — ${driveUploadError}`
+            : driveConnected
+              ? 'Saved offline — queued for Drive upload'
+              : 'Saved locally — connect Drive to sync media'
         );
       } else if (isSingleDup) {
         showToast('Saved — flagged as duplicate');
@@ -1569,6 +1643,216 @@ function NoteyShell() {
       refreshQueuedCount,
       showToast,
     ]
+  );
+
+  const handleOpenImageEditor = useCallback(
+    async (note: NoteItem, attachment: NoteAttachment) => {
+      if (!user || attachment.kind !== 'image') return;
+      const pad = notepadsById[note.notepadId];
+      if (pad && pad.privacyMode !== 'standard' && !unlockedNotepadIds.has(pad.id) && !isPrivateRevealed) {
+        showToast('Unlock this notepad first to edit its images.');
+        return;
+      }
+      try {
+        let blob: Blob | null = null;
+        if (attachment.localQueueId) {
+          const queued = await getQueuedMediaItem(attachment.localQueueId);
+          if (queued) blob = queued.blob;
+        }
+        if (!blob && attachment.driveFileId) {
+          blob = await getCachedImageBlob(attachment.driveFileId);
+        }
+        if (!blob && attachment.driveFileId) {
+          if (!driveConnected) {
+            showToast('Connect Google Drive to load this image for editing.');
+            return;
+          }
+          blob = await fetchDriveFileBlob(attachment.driveFileId);
+          void putCachedImageBlob(
+            attachment.driveFileId,
+            blob,
+            attachment.mimeType || blob.type
+          );
+        }
+        if (!blob) {
+          showToast('Image file is unavailable locally or in Google Drive.');
+          return;
+        }
+        setViewerTarget(null);
+        setEditingImage({
+          note,
+          initialImage: {
+            noteId: note.id,
+            attachment,
+            blob,
+            key: `${note.id}:${attachment.id}:${Date.now()}`,
+          },
+        });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not open image for editing.');
+      }
+    },
+    [user, notepadsById, unlockedNotepadIds, isPrivateRevealed, driveConnected, showToast]
+  );
+
+  const handleSaveOverEditedImage = useCallback(
+    async (file: File, target: { noteId: string; attachment: NoteAttachment }) => {
+      if (!user || !settings) return;
+      const sourceNote =
+        notes.find((n) => n.id === target.noteId) ||
+        unlockedNotesCache.find((n) => n.id === target.noteId) ||
+        editingImage?.note;
+      if (!sourceNote) {
+        throw new Error('Could not find the original note.');
+      }
+      const dims = await measureMediaDimensions(file, 'image');
+      const dimFields = {
+        ...(typeof dims.width === 'number' && dims.width > 0 ? { width: dims.width } : {}),
+        ...(typeof dims.height === 'number' && dims.height > 0 ? { height: dims.height } : {}),
+      };
+      const newAttId = generateSafeId('att');
+      let nextAttachment: NoteAttachment | null = null;
+      let folderId = settings.driveFolderId;
+
+      if (driveConnected && isOnline) {
+        try {
+          folderId = await findOrCreateVaultFolder(folderId);
+          if (folderId !== settings.driveFolderId) {
+            await updateVaultDriveFolderId(user.uid, folderId);
+            setSettings((prev) => (prev ? { ...prev, driveFolderId: folderId } : prev));
+          }
+          const tempQueueId = generateSafeId('q');
+          const uploaded = await uploadBlobToDrive(
+            file,
+            file.name,
+            file.type || 'image/png',
+            folderId,
+            (pct) => {
+              setUploadProgress((prev) => ({ ...prev, [tempQueueId]: pct }));
+            }
+          );
+          nextAttachment = {
+            id: newAttId,
+            name: uploaded.name,
+            mimeType: uploaded.mimeType,
+            sizeBytes: uploaded.sizeBytes,
+            kind: 'image',
+            driveFileId: uploaded.id,
+            ...dimFields,
+            syncStatus: 'synced',
+          };
+        } catch (err) {
+          if (err instanceof DriveUnauthorizedError) {
+            clearInMemoryDriveToken({ nextState: 'needs_reconnect' });
+          }
+        }
+      }
+
+      if (!nextAttachment) {
+        const queueId = generateSafeId('q');
+        await enqueueMediaBlob({
+          id: queueId,
+          ownerUid: user.uid,
+          noteId: sourceNote.id,
+          attachmentId: newAttId,
+          notepadId: sourceNote.notepadId,
+          name: file.name,
+          mimeType: file.type || 'image/png',
+          sizeBytes: file.size,
+          kind: 'image',
+          ...dimFields,
+          blob: file,
+          status: 'queued',
+          attempts: 0,
+          createdAt: Date.now(),
+        });
+        nextAttachment = {
+          id: newAttId,
+          name: file.name,
+          mimeType: file.type || 'image/png',
+          sizeBytes: file.size,
+          kind: 'image',
+          localQueueId: queueId,
+          ...dimFields,
+          syncStatus: 'queued',
+        };
+        await refreshQueuedCount(user.uid);
+      }
+
+      // Replace only the targeted attachment (keep any other attachments in combined notes).
+      // Keep the previous Drive file untouched as a backup.
+      const nextAttachments = sourceNote.attachments.map((att) =>
+        att.id === target.attachment.id ? nextAttachment! : att
+      );
+      await updateNoteAttachments(user.uid, sourceNote.id, nextAttachments);
+
+      const now = Date.now();
+      const pad = notepadsById[sourceNote.notepadId];
+      let nextRevisions: NoteRevision[] | undefined;
+      if (pad?.keepRevisionHistory) {
+        nextRevisions = [
+          ...(sourceNote.revisions || []),
+          { text: sourceNote.text, savedAt: now, kind: 'edit' as const },
+        ].slice(-MAX_REVISIONS_PER_NOTE);
+        await updateNoteRevisions(user.uid, sourceNote.id, nextRevisions);
+      }
+
+      const patchNote = (n: NoteItem): NoteItem =>
+        n.id === sourceNote.id
+          ? {
+              ...n,
+              attachments: nextAttachments,
+              updatedAt: now,
+              ...(nextRevisions !== undefined ? { revisions: nextRevisions } : {}),
+            }
+          : n;
+      setNotes((prev) => prev.map(patchNote));
+      setUnlockedNotesCache((prev) => prev.map(patchNote));
+      setViewerTarget((prev) =>
+        prev && prev.note.id === sourceNote.id && prev.attachment.id === target.attachment.id
+          ? null
+          : prev
+      );
+      showToast(
+        nextAttachment.syncStatus === 'queued'
+          ? 'Updated offline · queued for Drive'
+          : pad?.keepRevisionHistory
+            ? 'Saved over image · revision recorded'
+            : 'Saved over image'
+      );
+    },
+    [
+      user,
+      settings,
+      notes,
+      unlockedNotesCache,
+      editingImage,
+      driveConnected,
+      isOnline,
+      notepadsById,
+      refreshQueuedCount,
+      showToast,
+    ]
+  );
+
+  const handleSaveAsNewEditedImage = useCallback(
+    async (
+      file: File,
+      caption: string,
+      target: { noteId: string; attachment: NoteAttachment }
+    ) => {
+      const sourceNote =
+        notes.find((n) => n.id === target.noteId) ||
+        unlockedNotesCache.find((n) => n.id === target.noteId) ||
+        editingImage?.note;
+      const targetPadId = sourceNote?.notepadId || activeNotepadId;
+      if (!targetPadId) {
+        throw new Error('Could not determine target notepad.');
+      }
+      await sendNoteToPad(targetPadId, caption, [file], 'composer', sourceNote?.sectionId);
+      showToast('Saved as new note');
+    },
+    [notes, unlockedNotesCache, editingImage, activeNotepadId, sendNoteToPad, showToast]
   );
 
   const handleToggleDeadLink = useCallback(
@@ -4113,6 +4397,7 @@ function NoteyShell() {
               }}
               onConnectDrive={() => void handleConnectDrive()}
               onOpenAttachment={(note, attachment) => setViewerTarget({ note, attachment })}
+              onEditImage={(note, attachment) => void handleOpenImageEditor(note, attachment)}
               onBack={() => {
                 setActiveTab('notepads');
                 setMobileShowStream(false);
@@ -4570,7 +4855,8 @@ function NoteyShell() {
             }
             onBulkCleanupLinks={handleBulkCleanupLinks}
             onOpenAttachment={(note, attachment) => setViewerTarget({ note, attachment })}
-            onRetryQueue={() => void flushMediaQueue()}
+            onEditImage={(note, attachment) => void handleOpenImageEditor(note, attachment)}
+            onRetryQueue={() => void flushMediaQueue({ manual: true })}
             migratingLinks={migratingLinks}
             biometricActive={biometricEnabled && biometricStatus.isAvailable && hasPinConfigured}
             defaultLinkViewMode={defaultDailyView ? 'daily' : 'split'}
@@ -4685,6 +4971,20 @@ function NoteyShell() {
         </Suspense>
       )}
 
+      {editingImage && (
+        <Suspense fallback={null}>
+          <DrawingPadModal
+            open={Boolean(editingImage)}
+            notepadName={notepadsById[editingImage.note.notepadId]?.name || 'Image'}
+            initialImage={editingImage.initialImage}
+            backHandlerRef={imageEditBackHandlerRef}
+            onSaveOverImage={handleSaveOverEditedImage}
+            onSaveAsNewImage={handleSaveAsNewEditedImage}
+            onClose={() => setEditingImage(null)}
+          />
+        </Suspense>
+      )}
+
       {Boolean(pendingPublishDesign) && (
         <Suspense fallback={null}>
           <MoveSheet
@@ -4778,7 +5078,7 @@ function NoteyShell() {
               clearDrivePreviewCache();
               showToast('Google Drive disconnected');
             }}
-            onFlushQueue={() => void flushMediaQueue()}
+            onFlushQueue={() => void flushMediaQueue({ manual: true })}
             onSetupOrChangePin={() => {
               setPendingPinIntent({ kind: 'setup_pin' });
               setPinModalMode('setup');
@@ -4814,6 +5114,14 @@ function NoteyShell() {
                 ? () => {
                     setPadPickerMode('move');
                     setMoveTargetNotes([viewerTarget.note]);
+                  }
+                : undefined
+            }
+            onEditImage={
+              viewerTarget && viewerTarget.attachment.kind === 'image'
+                ? () => {
+                    const { note, attachment } = viewerTarget;
+                    void handleOpenImageEditor(note, attachment);
                   }
                 : undefined
             }

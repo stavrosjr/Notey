@@ -1,4 +1,4 @@
-import { Download, FileText, FolderInput, Trash2, X } from 'lucide-react';
+import { Download, FileText, FolderInput, PencilLine, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatBytes } from '../lib/constants';
 import {
@@ -17,6 +17,7 @@ interface MediaViewerModalProps {
   driveConnected: boolean;
   onConnectDrive: () => void;
   onMoveNote?: () => void;
+  onEditImage?: () => void;
   onRequestDelete?: () => void;
   onClose: () => void;
 }
@@ -27,6 +28,7 @@ export function MediaViewerModal({
   driveConnected,
   onConnectDrive,
   onMoveNote,
+  onEditImage,
   onRequestDelete,
   onClose,
 }: MediaViewerModalProps) {
@@ -59,10 +61,17 @@ export function MediaViewerModal({
           }
         }
         if (attachment.driveFileId) {
-          const driveUrl = await getDrivePreviewObjectUrl(attachment.driveFileId);
+          const driveUrl = await getDrivePreviewObjectUrl(attachment.driveFileId, {
+            allowNetwork: driveConnected,
+            mimeType: attachment.mimeType,
+          });
           if (!cancelled) setUrl(driveUrl);
         } else if (!cancelled) {
-          setError('Preview unavailable until uploaded.');
+          setError(
+            attachment.localQueueId
+              ? 'This file is missing from local storage and was not uploaded to Google Drive. Re-attach it to upload.'
+              : 'Preview unavailable until uploaded.'
+          );
         }
       } catch (err) {
         if (cancelled) return;
@@ -119,6 +128,18 @@ export function MediaViewerModal({
           </div>
         </div>
         <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          {onEditImage && attachment.kind === 'image' && (
+            <button
+              type="button"
+              onClick={onEditImage}
+              aria-label="Draw or edit image"
+              title="Draw / Edit"
+              className="min-w-[40px] min-h-[40px] sm:min-h-[44px] sm:px-3 flex items-center justify-center gap-1.5 rounded-xl hover:bg-white/10 text-xs font-medium"
+            >
+              <PencilLine className="w-[18px] h-[18px]" />
+              <span className="hidden sm:inline">Draw / Edit</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleDownload()}

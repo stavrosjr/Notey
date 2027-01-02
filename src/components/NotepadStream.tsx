@@ -124,6 +124,7 @@ interface NotepadStreamProps {
   onRequestDeleteNotes: (notes: NoteItem[]) => void;
   onBulkCleanupLinks: (noteIds: string[], mode: CleanupMode) => Promise<void>;
   onOpenAttachment: (note: NoteItem, attachment: NoteAttachment) => void;
+  onEditImage?: (note: NoteItem, attachment: NoteAttachment) => void;
   onRetryQueue: () => void;
   migratingLinks?: boolean;
   biometricActive?: boolean;
@@ -186,6 +187,7 @@ export function NotepadStream({
   onRequestDeleteNotes,
   onBulkCleanupLinks,
   onOpenAttachment,
+  onEditImage,
   onRetryQueue,
   migratingLinks = false,
   biometricActive = false,
@@ -1161,6 +1163,7 @@ export function NotepadStream({
                                 att.localQueueId ? uploadProgress[att.localQueueId] : undefined
                               }
                               onOpen={(a) => onOpenAttachment(note, a)}
+                              onEdit={onEditImage ? (a) => onEditImage(note, a) : undefined}
                               onRetryQueue={onRetryQueue}
                             />
                           ))}
@@ -1596,6 +1599,7 @@ export function NotepadStream({
                                                 : undefined
                                             }
                                             onOpen={(a) => onOpenAttachment(note, a)}
+                                            onEdit={onEditImage ? (a) => onEditImage(note, a) : undefined}
                                             onRetryQueue={onRetryQueue}
                                           />
                                         ))}

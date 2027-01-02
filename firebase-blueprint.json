@@ -45,7 +45,7 @@
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "notepadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "sectionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "text": { "type": "string", "maxLength": 8000 },
+        "text": { "type": "string", "maxLength": 128000 },
         "links": { "type": "array" },
         "deadLinks": { "type": "array" },
         "revisions": { "type": "array" },

@@ -176,7 +176,7 @@ service cloud.firestore {
         && isValidId(data.notepadId)
         && (!('sectionId' in data) || isValidId(data.sectionId))
         && data.text is string
-        && data.text.size() <= 8000
+        && data.text.size() <= 128000
         && data.links is list
         && data.links.size() <= 20
         && (data.links.size() == 0 || (data.links[0] is string && data.links[0].size() <= 2048))
@@ -193,7 +193,7 @@ service cloud.firestore {
             && data.revisions[0].keys().hasAll(['text', 'savedAt'])
             && data.revisions[0].keys().hasOnly(['text', 'savedAt', 'kind'])
             && data.revisions[0].text is string
-            && data.revisions[0].text.size() <= 8000
+            && data.revisions[0].text.size() <= 128000
             && data.revisions[0].savedAt is number
             && (!('kind' in data.revisions[0]) || (data.revisions[0].kind is string && data.revisions[0].kind in ['edit', 'restore']))
           ))

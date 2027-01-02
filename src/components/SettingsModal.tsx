@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Cloud,
   CloudOff,
@@ -5,6 +6,7 @@ import {
   FileJson,
   FileText,
   Fingerprint,
+  HardDrive,
   Lock,
   LogOut,
   RefreshCw,
@@ -12,6 +14,9 @@ import {
   X,
 } from 'lucide-react';
 import { getBiometricUnavailableHint, type BiometricStatus } from '../lib/biometrics';
+import { formatBytes } from '../lib/constants';
+import { clearDrivePreviewCache } from '../lib/drive';
+import { clearImageCache, getImageCacheStats, type ImageCacheStats } from '../lib/imageCache';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { DriveConnectionState } from '../lib/firebase';
 import type { AutoLockMinutes, NotepadsViewMode, ThemePreference, VaultSettings } from '../types/notey';
@@ -144,6 +149,30 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const [cacheStats, setCacheStats] = useState<ImageCacheStats>({ count: 0, totalBytes: 0 });
+  const [clearingCache, setClearingCache] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void getImageCacheStats().then((stats) => {
+      if (active) setCacheStats(stats);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  const handleClearImageCache = async () => {
+    setClearingCache(true);
+    try {
+      await clearImageCache();
+      clearDrivePreviewCache();
+      setCacheStats({ count: 0, totalBytes: 0 });
+    } finally {
+      setClearingCache(false);
+    }
+  };
 
   if (!open) return null;
 
@@ -389,6 +418,33 @@ export function SettingsModal({
                   onChange={onToggleBiometric}
                 />
               )}
+            </div>
+          </section>
+
+          {/* Local Image Cache */}
+          <section className="py-2.5">
+            <div className="min-h-[44px] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <HardDrive className="w-4 h-4 text-[#203151]/65 dark:text-[#F4F0E8]/65 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium leading-tight truncate">
+                    Local image cache
+                  </div>
+                  <div className="mt-0.5 text-[11.5px] leading-snug text-[#203151]/55 dark:text-[#F4F0E8]/55 tabular-nums">
+                    {cacheStats.count === 0
+                      ? 'Empty'
+                      : `${cacheStats.count} ${cacheStats.count === 1 ? 'image' : 'images'} · ${formatBytes(cacheStats.totalBytes)}`}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={cacheStats.count === 0 || clearingCache}
+                onClick={() => void handleClearImageCache()}
+                className="h-8 px-2.5 rounded-lg bg-[#EFE9DC] dark:bg-white/10 text-xs font-medium whitespace-nowrap shrink-0 disabled:opacity-40 hover:opacity-90"
+              >
+                {clearingCache ? 'Clearing…' : 'Clear'}
+              </button>
             </div>
           </section>
 

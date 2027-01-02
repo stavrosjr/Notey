@@ -126,6 +126,11 @@ export type SerializedDrawingOp =
       color: string;
       fontSize: number;
       bold: boolean;
+      underline?: boolean;
+      align?: 'left' | 'center' | 'right';
+      bgStyle?: 'none' | 'solid' | 'translucent';
+      fontFamily?: 'outfit' | 'roboto' | 'serif' | 'mono';
+      maxWidth?: number;
     }
   | {
       kind: 'image';

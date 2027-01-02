@@ -4,6 +4,12 @@ import {
   getInMemoryDriveToken,
   refreshGoogleDriveAccessSilently,
 } from './firebase';
+import {
+  deleteCachedImageBlob,
+  getCachedImageBlob,
+  isCacheableImageMime,
+  putCachedImageBlob,
+} from './imageCache';
 
 const DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size';
@@ -116,6 +122,40 @@ export interface DriveUploadResult {
   sizeBytes: number;
 }
 
+function buildMultipartRelatedBody(
+  metadata: Record<string, unknown>,
+  blob: Blob,
+  mimeType: string
+): { body: Blob; contentType: string } {
+  const boundary = `notey_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const safeMime =
+    (mimeType || blob.type || 'application/octet-stream').replace(/[\r\n]/g, '').trim() ||
+    'application/octet-stream';
+  const contentType = `multipart/related; boundary=${boundary}`;
+  const header =
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: ${safeMime}\r\n\r\n`;
+  const footer = `\r\n--${boundary}--\r\n`;
+  const body = new Blob([header, blob, footer], { type: contentType });
+  return { body, contentType };
+}
+
+function extractDriveErrorMessage(rawText: string, status: number, fallbackPrefix: string): string {
+  try {
+    const parsed = JSON.parse(rawText) as { error?: { message?: string } };
+    const msg = parsed?.error?.message?.trim();
+    if (msg) {
+      return `${fallbackPrefix} (${status}): ${msg}`;
+    }
+  } catch {
+    // Non-JSON response body
+  }
+  return `${fallbackPrefix} (${status}).`;
+}
+
 function sendUploadOnce(
   token: string,
   blob: Blob,
@@ -129,13 +169,12 @@ function sendUploadOnce(
       name,
       parents: [folderId],
     };
-    const form = new FormData();
-    form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-    form.append('file', blob, name);
+    const { body, contentType } = buildMultipartRelatedBody(metadata, blob, mimeType);
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', DRIVE_UPLOAD_URL, true);
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', contentType);
 
     xhr.upload.onprogress = (evt) => {
       if (evt.lengthComputable && onProgress) {
@@ -149,7 +188,7 @@ function sendUploadOnce(
         return;
       }
       if (xhr.status < 200 || xhr.status >= 300) {
-        reject(new Error(`Drive upload failed (${xhr.status}).`));
+        reject(new Error(extractDriveErrorMessage(xhr.responseText, xhr.status, 'Drive upload failed')));
         return;
       }
       try {
@@ -172,7 +211,7 @@ function sendUploadOnce(
     };
 
     xhr.onerror = () => reject(new Error('Network error while uploading to Google Drive.'));
-    xhr.send(form);
+    xhr.send(body);
   });
 }
 
@@ -184,8 +223,15 @@ export async function uploadBlobToDrive(
   onProgress?: (percent: number) => void
 ): Promise<DriveUploadResult> {
   const token = requireToken();
+  const uploadAndCache = async (t: string): Promise<DriveUploadResult> => {
+    const result = await sendUploadOnce(t, blob, name, mimeType, folderId, onProgress);
+    if (isCacheableImageMime(result.mimeType || mimeType || blob.type)) {
+      await putCachedImageBlob(result.id, blob, result.mimeType || mimeType || blob.type);
+    }
+    return result;
+  };
   try {
-    return await sendUploadOnce(token, blob, name, mimeType, folderId, onProgress);
+    return await uploadAndCache(token);
   } catch (err) {
     if (err instanceof DriveUnauthorizedError) {
       const refreshed = await refreshGoogleDriveAccessSilently({
@@ -197,7 +243,7 @@ export async function uploadBlobToDrive(
         throw err;
       }
       try {
-        return await sendUploadOnce(refreshed, blob, name, mimeType, folderId, onProgress);
+        return await uploadAndCache(refreshed);
       } catch (retryErr) {
         if (retryErr instanceof DriveUnauthorizedError) {
           clearInMemoryDriveToken({ nextState: 'needs_reconnect' });
@@ -230,19 +276,21 @@ export async function upsertDriveFileBlob(
     return uploadBlobToDrive(blob, name, mimeType, folderId, onProgress);
   }
   const patchUrl = `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFileId)}?uploadType=multipart&fields=id,name,mimeType,size`;
-  const form = new FormData();
-  form.append('metadata', new Blob([JSON.stringify({ name })], { type: 'application/json' }));
-  form.append('file', blob, name);
+  const { body, contentType } = buildMultipartRelatedBody({ name }, blob, mimeType);
 
   const res = await fetchWithDriveRetry(patchUrl, {
     method: 'PATCH',
-    body: form,
+    headers: {
+      'Content-Type': contentType,
+    },
+    body,
   });
   if (res.status === 404) {
     return uploadBlobToDrive(blob, name, mimeType, folderId, onProgress);
   }
   if (!res.ok) {
-    throw new Error(`Drive file update failed (${res.status}).`);
+    const rawText = await res.text().catch(() => '');
+    throw new Error(extractDriveErrorMessage(rawText, res.status, 'Drive file update failed'));
   }
   const parsed = (await res.json()) as {
     id: string;
@@ -256,10 +304,16 @@ export async function upsertDriveFileBlob(
     URL.revokeObjectURL(cached);
     previewObjectUrlCache.delete(existingFileId);
   }
+  const resolvedMime = parsed.mimeType || mimeType || blob.type;
+  if (isCacheableImageMime(resolvedMime)) {
+    await putCachedImageBlob(parsed.id, blob, resolvedMime);
+  } else {
+    await deleteCachedImageBlob(existingFileId);
+  }
   return {
     id: parsed.id,
     name: parsed.name || name,
-    mimeType: parsed.mimeType || mimeType || 'application/octet-stream',
+    mimeType: resolvedMime || 'application/octet-stream',
     sizeBytes: parsed.size ? Number(parsed.size) : blob.size,
   };
 }
@@ -280,13 +334,10 @@ export async function fetchDriveJson<T>(driveFileId: string): Promise<T> {
   return JSON.parse(text) as T;
 }
 
-export async function getDrivePreviewObjectUrl(driveFileId: string): Promise<string> {
-  const cached = previewObjectUrlCache.get(driveFileId);
-  if (cached) return cached;
-
-  const blob = await fetchDriveFileBlob(driveFileId);
+function rememberPreviewObjectUrl(driveFileId: string, blob: Blob): string {
+  const existing = previewObjectUrlCache.get(driveFileId);
+  if (existing) return existing;
   const url = URL.createObjectURL(blob);
-
   if (previewObjectUrlCache.size >= MAX_CACHED_PREVIEWS) {
     const oldestKey = previewObjectUrlCache.keys().next().value;
     if (oldestKey) {
@@ -299,8 +350,48 @@ export async function getDrivePreviewObjectUrl(driveFileId: string): Promise<str
   return url;
 }
 
-export async function downloadDriveFile(driveFileId: string, fileName: string): Promise<void> {
+export async function getDrivePreviewObjectUrl(
+  driveFileId: string,
+  options?: { allowNetwork?: boolean; mimeType?: string }
+): Promise<string> {
+  const cached = previewObjectUrlCache.get(driveFileId);
+  if (cached) return cached;
+
+  const localBlob = await getCachedImageBlob(driveFileId);
+  if (localBlob) {
+    return rememberPreviewObjectUrl(driveFileId, localBlob);
+  }
+
+  if (options?.allowNetwork === false) {
+    throw new DriveNotConnectedError();
+  }
+
   const blob = await fetchDriveFileBlob(driveFileId);
+  const resolvedMime = (options?.mimeType || blob.type || '').trim();
+  if (isCacheableImageMime(resolvedMime)) {
+    void putCachedImageBlob(driveFileId, blob, resolvedMime);
+  }
+  return rememberPreviewObjectUrl(driveFileId, blob);
+}
+
+export async function fetchDriveImageBlobCacheFirst(
+  driveFileId: string,
+  mimeTypeHint?: string
+): Promise<Blob> {
+  const localBlob = await getCachedImageBlob(driveFileId);
+  if (localBlob) return localBlob;
+
+  const blob = await fetchDriveFileBlob(driveFileId);
+  const resolvedMime = (mimeTypeHint || blob.type || 'image/png').trim();
+  if (isCacheableImageMime(resolvedMime)) {
+    void putCachedImageBlob(driveFileId, blob, resolvedMime);
+  }
+  return blob;
+}
+
+export async function downloadDriveFile(driveFileId: string, fileName: string): Promise<void> {
+  const cached = await getCachedImageBlob(driveFileId);
+  const blob = cached || (await fetchDriveFileBlob(driveFileId));
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -324,4 +415,5 @@ export async function deleteDriveFile(driveFileId: string): Promise<void> {
     URL.revokeObjectURL(cached);
     previewObjectUrlCache.delete(driveFileId);
   }
+  await deleteCachedImageBlob(driveFileId);
 }

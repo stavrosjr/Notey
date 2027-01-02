@@ -15,6 +15,7 @@ interface UnlockedGalleryProps {
   onRefresh: () => void;
   onConnectDrive: () => void;
   onOpenAttachment: (note: NoteItem, attachment: NoteAttachment) => void;
+  onEditImage?: (note: NoteItem, attachment: NoteAttachment) => void;
   onBack?: () => void;
 }
 
@@ -30,6 +31,7 @@ export function UnlockedGallery({
   onRefresh,
   onConnectDrive,
   onOpenAttachment,
+  onEditImage,
   onBack,
 }: UnlockedGalleryProps) {
   const mediaItems = notes.flatMap((note) => {
@@ -159,6 +161,7 @@ export function UnlockedGallery({
                     driveConnected={driveConnected}
                     compact
                     onOpen={(a) => onOpenAttachment(note, a)}
+                    onEdit={onEditImage ? (a) => onEditImage(note, a) : undefined}
                   />
                   <div className="px-1 pb-0.5">
                     <div className="text-xs font-medium truncate">{attachment.name}</div>

@@ -1,4 +1,7 @@
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -12,6 +15,7 @@ import {
   ChevronsLeft,
   ClipboardPaste,
   Copy,
+  Crop,
   Download,
   Eraser,
   Eye,
@@ -50,6 +54,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Type,
+  Underline,
   Undo2,
   Ungroup,
   Unlock,
@@ -103,6 +108,7 @@ import type {
   DesignLineStyle,
   DesignShapeFillMode,
   DesignShapeKind,
+  NoteAttachment,
   SerializedDrawingOp,
 } from '../types/notey';
 
@@ -112,7 +118,10 @@ type ShapeFillMode = DesignShapeFillMode;
 type LineStyle = DesignLineStyle;
 type ArrowHeadMode = DesignArrowHeadMode;
 type PointerGroupTool = 'select' | 'pan' | 'dimension';
-type DrawingTool = PointerGroupTool | BrushKind | 'eraser' | ShapeKind | 'text';
+type DrawingTool = PointerGroupTool | BrushKind | 'eraser' | ShapeKind | 'text' | 'crop';
+type TextAlign = 'left' | 'center' | 'right';
+type TextBgStyle = 'none' | 'solid' | 'translucent';
+type TextFontKey = 'outfit' | 'roboto' | 'serif' | 'mono';
 type CanvasBackground = 'plain' | 'grid' | 'lined';
 type PaperTone = 'light' | 'dark';
 type ActivePopover =
@@ -130,7 +139,8 @@ type ActivePopover =
   | 'optLine'
   | 'optWeight'
   | 'optFill'
-  | 'optArrow';
+  | 'optArrow'
+  | 'optTextSize';
 type SidebarTab = 'style' | 'layers';
 type SubPopover = 'none' | 'line' | 'weight' | 'fill' | 'arrow' | 'color' | 'text' | 'snap';
 
@@ -259,6 +269,11 @@ type DrawingOp =
       color: string;
       fontSize: number;
       bold: boolean;
+      underline?: boolean;
+      align?: TextAlign;
+      bgStyle?: TextBgStyle;
+      fontFamily?: TextFontKey;
+      maxWidth?: number;
     }
   | {
       kind: 'image';
@@ -281,6 +296,22 @@ interface TextDraft {
   x: number;
   y: number;
   text: string;
+  maxWidth?: number;
+  rotation?: number;
+}
+
+interface CropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DrawingInitialImage {
+  noteId: string;
+  attachment: NoteAttachment;
+  blob: Blob;
+  key: string;
 }
 
 interface DimensionDraft {
@@ -366,8 +397,18 @@ interface DrawingPadModalProps {
   notepadName: string;
   mode?: 'note' | 'design';
   initialDraft?: DesignDraftPayload | null;
+  initialImage?: DrawingInitialImage | null;
   backHandlerRef?: MutableRefObject<(() => boolean) | null>;
   onSave?: (file: File, caption: string) => Promise<void>;
+  onSaveOverImage?: (
+    file: File,
+    target: { noteId: string; attachment: NoteAttachment }
+  ) => Promise<void>;
+  onSaveAsNewImage?: (
+    file: File,
+    caption: string,
+    target: { noteId: string; attachment: NoteAttachment }
+  ) => Promise<void>;
   onSaveDraft?: (payload: DesignDraftPayload, previewBlob: Blob) => Promise<void>;
   onPublishDesign?: (payload: DesignDraftPayload, exportedPngFile: File) => Promise<void>;
   onClose: () => void;
@@ -392,6 +433,62 @@ const FONT_SIZE_PRESETS = [
   { label: 'L', size: 60 },
   { label: 'XL', size: 84 },
 ] as const;
+
+const TEXT_FONT_OPTIONS: ReadonlyArray<{ id: TextFontKey; label: string; css: string }> = [
+  { id: 'outfit', label: 'Outfit', css: '"Outfit", ui-sans-serif, system-ui, sans-serif' },
+  { id: 'roboto', label: 'Roboto', css: '"Roboto", Arial, ui-sans-serif, system-ui, sans-serif' },
+  { id: 'serif', label: 'Serif', css: 'Georgia, "Times New Roman", ui-serif, serif' },
+  { id: 'mono', label: 'Mono', css: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace' },
+];
+
+function getTextFontCss(fontKey?: TextFontKey): string {
+  return (
+    TEXT_FONT_OPTIONS.find((opt) => opt.id === fontKey)?.css ||
+    TEXT_FONT_OPTIONS[0].css
+  );
+}
+
+function getContrastingTextColor(hex: string): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return '#FFFFFF';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return '#FFFFFF';
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62 ? '#121212' : '#FFFFFF';
+}
+
+function wrapTextLines(
+  ctx: CanvasRenderingContext2D | null,
+  text: string,
+  fontSize: number,
+  maxWidth?: number
+): string[] {
+  const paragraphs = text.split(/\r?\n/);
+  if (!maxWidth || maxWidth <= 20) return paragraphs;
+  const out: string[] = [];
+  const measure = (s: string) => (ctx ? ctx.measureText(s).width : s.length * fontSize * 0.56);
+  for (const para of paragraphs) {
+    if (!para.trim()) {
+      out.push('');
+      continue;
+    }
+    const words = para.split(/(\s+)/);
+    let current = '';
+    for (const part of words) {
+      const candidate = current + part;
+      if (current.length > 0 && measure(candidate) > maxWidth) {
+        out.push(current.trimEnd());
+        current = part.trimStart();
+      } else {
+        current = candidate;
+      }
+    }
+    if (current.length > 0) out.push(current);
+  }
+  return out.length > 0 ? out : [''];
+}
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
@@ -1533,13 +1630,70 @@ function renderTextOp(
   if (!op.text.trim()) return;
   ctx.save();
   ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = op.color;
   ctx.textBaseline = 'top';
-  ctx.font = `${op.bold ? '700' : '500'} ${op.fontSize}px "Outfit", ui-sans-serif, system-ui, sans-serif`;
-  const lines = op.text.split(/\r?\n/);
+  ctx.font = `${op.bold ? '700' : '500'} ${op.fontSize}px ${getTextFontCss(op.fontFamily)}`;
+  const padX = op.bgStyle && op.bgStyle !== 'none' ? Math.max(10, op.fontSize * 0.3) : 0;
+  const padY = op.bgStyle && op.bgStyle !== 'none' ? Math.max(4, op.fontSize * 0.14) : 0;
+  const wrapWidth = op.maxWidth ? Math.max(40, op.maxWidth - padX * 2) : undefined;
+  const lines = wrapTextLines(ctx, op.text, op.fontSize, wrapWidth);
   const lineHeight = op.fontSize * 1.28;
+  const align = op.align || 'left';
+  const measuredWidths = lines.map((line) => ctx.measureText(line).width);
+  const maxLineW = measuredWidths.reduce((m, w) => Math.max(m, w), 0);
+  const boxW = op.maxWidth ? Math.max(op.maxWidth, maxLineW + padX * 2) : maxLineW + padX * 2;
+  const boxH = lines.length * lineHeight + padY * 2;
+
+  if (op.bgStyle === 'solid' || op.bgStyle === 'translucent') {
+    const r = Math.min(14, op.fontSize * 0.28);
+    ctx.save();
+    ctx.fillStyle = op.color;
+    ctx.globalAlpha = op.bgStyle === 'solid' ? 1 : 0.32;
+    ctx.beginPath();
+    ctx.moveTo(op.x + r, op.y);
+    ctx.lineTo(op.x + boxW - r, op.y);
+    ctx.quadraticCurveTo(op.x + boxW, op.y, op.x + boxW, op.y + r);
+    ctx.lineTo(op.x + boxW, op.y + boxH - r);
+    ctx.quadraticCurveTo(op.x + boxW, op.y + boxH, op.x + boxW - r, op.y + boxH);
+    ctx.lineTo(op.x + r, op.y + boxH);
+    ctx.quadraticCurveTo(op.x, op.y + boxH, op.x, op.y + boxH - r);
+    ctx.lineTo(op.x, op.y + r);
+    ctx.quadraticCurveTo(op.x, op.y, op.x + r, op.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.fillStyle =
+    op.bgStyle === 'solid'
+      ? getContrastingTextColor(op.color)
+      : op.bgStyle === 'translucent'
+        ? '#FFFFFF'
+        : op.color;
+  ctx.textAlign = align;
+  const drawX =
+    align === 'center'
+      ? op.x + boxW / 2
+      : align === 'right'
+        ? op.x + boxW - padX
+        : op.x + padX;
   lines.forEach((line, idx) => {
-    ctx.fillText(line, op.x, op.y + idx * lineHeight);
+    const lineTop = op.y + padY + idx * lineHeight;
+    ctx.fillText(line, drawX, lineTop);
+    if (op.underline && line.trim().length > 0) {
+      const lw = measuredWidths[idx];
+      const startX =
+        align === 'center' ? drawX - lw / 2 : align === 'right' ? drawX - lw : drawX;
+      const uY = lineTop + op.fontSize * 1.04;
+      ctx.save();
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.lineWidth = Math.max(1.5, op.fontSize * 0.065);
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(startX, uY);
+      ctx.lineTo(startX + lw, uY);
+      ctx.stroke();
+      ctx.restore();
+    }
   });
   ctx.restore();
 }
@@ -1711,25 +1865,34 @@ function getOpLocalBox(
     };
   }
   if (op.kind === 'text') {
-    const lines = op.text.split(/\r?\n/);
+    const padX = op.bgStyle && op.bgStyle !== 'none' ? Math.max(10, op.fontSize * 0.3) : 0;
+    const padY = op.bgStyle && op.bgStyle !== 'none' ? Math.max(4, op.fontSize * 0.14) : 0;
     const lineHeight = op.fontSize * 1.28;
+    let lines = op.text.split(/\r?\n/);
     let maxW = 80;
     if (measureCtx) {
       measureCtx.save();
-      measureCtx.font = `${op.bold ? '700' : '500'} ${op.fontSize}px "Outfit", ui-sans-serif, system-ui, sans-serif`;
+      measureCtx.font = `${op.bold ? '700' : '500'} ${op.fontSize}px ${getTextFontCss(op.fontFamily)}`;
+      const wrapWidth = op.maxWidth ? Math.max(40, op.maxWidth - padX * 2) : undefined;
+      lines = wrapTextLines(measureCtx, op.text, op.fontSize, wrapWidth);
       for (const line of lines) {
-        maxW = Math.max(maxW, measureCtx.measureText(line).width + 8);
+        maxW = Math.max(maxW, measureCtx.measureText(line).width + padX * 2 + 8);
       }
       measureCtx.restore();
     } else {
+      const wrapWidth = op.maxWidth ? Math.max(40, op.maxWidth - padX * 2) : undefined;
+      lines = wrapTextLines(null, op.text, op.fontSize, wrapWidth);
       const longest = lines.reduce((m, l) => Math.max(m, l.length), 1);
-      maxW = Math.max(80, longest * op.fontSize * 0.56);
+      maxW = Math.max(80, longest * op.fontSize * 0.56 + padX * 2);
+    }
+    if (op.maxWidth) {
+      maxW = Math.max(op.maxWidth, maxW);
     }
     return {
       x: op.x,
       y: op.y,
       width: maxW,
-      height: Math.max(op.fontSize * 1.28, lines.length * lineHeight),
+      height: Math.max(op.fontSize * 1.28, lines.length * lineHeight) + padY * 2,
     };
   }
   return {
@@ -2579,6 +2742,7 @@ function scaleOpInBounds(
     const local = getOpLocalBox(op, measureCtx);
     const uniformScale = Math.abs(sx - sy) < 1e-4 ? sx : Math.sqrt(Math.max(0.01, sx * sy));
     const nextFontSize = Math.max(10, Math.min(180, Math.round(op.fontSize * uniformScale)));
+    const nextMaxWidth = op.maxWidth ? Math.max(80, Math.round(op.maxWidth * sx)) : undefined;
     if (local) {
       const cx = local.x + local.width / 2;
       const cy = local.y + local.height / 2;
@@ -2592,6 +2756,7 @@ function scaleOpInBounds(
         x: nextCx - nextTextW / 2,
         y: nextCy - nextTextH / 2,
         fontSize: nextFontSize,
+        ...(nextMaxWidth ? { maxWidth: nextMaxWidth } : {}),
       };
     }
     return {
@@ -2599,6 +2764,7 @@ function scaleOpInBounds(
       x: mapX(op.x),
       y: mapY(op.y),
       fontSize: nextFontSize,
+      ...(nextMaxWidth ? { maxWidth: nextMaxWidth } : {}),
     };
   }
   if (op.kind === 'shape' || op.kind === 'dimension') {
@@ -2638,8 +2804,11 @@ export function DrawingPadModal({
   notepadName,
   mode = 'note',
   initialDraft = null,
+  initialImage = null,
   backHandlerRef,
   onSave,
+  onSaveOverImage,
+  onSaveAsNewImage,
   onSaveDraft,
   onPublishDesign,
   onClose,
@@ -2650,8 +2819,9 @@ export function DrawingPadModal({
     typeof window !== 'undefined' ? window.innerWidth >= window.innerHeight : true;
 
   const isDesignMode = mode === 'design';
+  const isEditingExistingImage = Boolean(initialImage);
 
-  const [canvasDims, setCanvasDims] = useState<{ width: 1920 | 1280; height: 1280 | 1600 }>(() => {
+  const [canvasDims, setCanvasDims] = useState<{ width: number; height: number }>(() => {
     if (initialDraft) {
       return { width: initialDraft.artboardWidth, height: initialDraft.artboardHeight };
     }
@@ -2707,6 +2877,15 @@ export function DrawingPadModal({
   const [markerOpacity, setMarkerOpacity] = useState<number>(0.38);
   const [textSize, setTextSize] = useState<number>(42);
   const [textBold, setTextBold] = useState<boolean>(false);
+  const [textUnderline, setTextUnderline] = useState<boolean>(false);
+  const [textAlign, setTextAlign] = useState<TextAlign>('left');
+  const [textBgStyle, setTextBgStyle] = useState<TextBgStyle>('none');
+  const [textFont, setTextFont] = useState<TextFontKey>('outfit');
+  const [textColorOpen, setTextColorOpen] = useState(false);
+  const [textSizeOpen, setTextSizeOpen] = useState(false);
+  const [cropRect, setCropRect] = useState<CropRect | null>(null);
+  const [saveChoiceOpen, setSaveChoiceOpen] = useState(false);
+  const [saveChoiceBusy, setSaveChoiceBusy] = useState<'overwrite' | 'new' | null>(null);
 
   const [activePopover, setActivePopover] = useState<ActivePopover>('none');
   const [sizeArrowPickerOpen, setSizeArrowPickerOpen] = useState(false);
@@ -2728,6 +2907,7 @@ export function DrawingPadModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [confirmSavePending, setConfirmSavePending] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(() => readLayoutMode());
@@ -2773,6 +2953,42 @@ export function DrawingPadModal({
     new Map()
   );
   const hydratedDraftKeyRef = useRef<string | null>(null);
+  const hydratedImageKeyRef = useRef<string | null>(null);
+  const canvasDimsRef = useRef<{ width: number; height: number }>(canvasDims);
+  canvasDimsRef.current = canvasDims;
+  const snapshotDimsRef = useRef<WeakMap<DrawingOp[], { width: number; height: number }>>(
+    new WeakMap()
+  );
+  const cropRectRef = useRef<CropRect | null>(cropRect);
+  cropRectRef.current = cropRect;
+  const cropDragRef = useRef<{
+    handle: 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
+    startClientX: number;
+    startClientY: number;
+    orig: CropRect;
+  } | null>(null);
+  const textDragRef = useRef<{
+    handle: 'move' | 'w' | 'e' | 'nw' | 'ne' | 'sw' | 'se';
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origFontSize: number;
+  } | null>(null);
+  const textPinchRef = useRef<{
+    pointers: Map<number, { x: number; y: number }>;
+    startDist: number;
+    startFontSize: number;
+    startMaxWidth: number;
+  }>({
+    pointers: new Map(),
+    startDist: 0,
+    startFontSize: 42,
+    startMaxWidth: 320,
+  });
+  const saveChoiceOpenRef = useRef(saveChoiceOpen);
+  saveChoiceOpenRef.current = saveChoiceOpen;
   const dimensionInputRef = useRef<HTMLInputElement | null>(null);
   const shapeLabelInputRef = useRef<HTMLInputElement | null>(null);
   const svgFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -2987,9 +3203,11 @@ export function DrawingPadModal({
     if (!snapshot && colorDragSnapshotRef.current) {
       const pendingColorSnap = colorDragSnapshotRef.current;
       colorDragSnapshotRef.current = null;
+      snapshotDimsRef.current.set(pendingColorSnap, { ...canvasDimsRef.current });
       undoSnapshotsRef.current.push(pendingColorSnap);
     }
     const snap = snapshot ?? cloneOpsList(opsRef.current);
+    snapshotDimsRef.current.set(snap, { ...canvasDimsRef.current });
     undoSnapshotsRef.current.push(snap);
     if (undoSnapshotsRef.current.length > MAX_HISTORY_OPS) {
       undoSnapshotsRef.current = undoSnapshotsRef.current.slice(
@@ -3228,6 +3446,117 @@ export function DrawingPadModal({
     }
   }, [saveMyShapeOpen]);
 
+  // Re-render offscreen layer canvases and refit when artboard dimensions change (crop / undo / redo / image load).
+  const prevCanvasDimsRef = useRef<{ width: number; height: number }>(canvasDims);
+  useEffect(() => {
+    const prev = prevCanvasDimsRef.current;
+    if (prev.width === canvasDims.width && prev.height === canvasDims.height) return;
+    prevCanvasDimsRef.current = canvasDims;
+    layerCanvasesRef.current.clear();
+    const rafId = window.requestAnimationFrame(() => {
+      replayDrawingLayer();
+      fitCanvasToViewport();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [canvasDims, replayDrawingLayer, fitCanvasToViewport]);
+
+  // Hydrate initialImage when editing an existing image note in DrawingPadModal.
+  useEffect(() => {
+    if (!open) {
+      hydratedImageKeyRef.current = null;
+      setSaveChoiceOpen(false);
+      setSaveChoiceBusy(null);
+      setCropRect(null);
+      return;
+    }
+    if (!initialImage) return;
+    if (hydratedImageKeyRef.current === initialImage.key) return;
+    hydratedImageKeyRef.current = initialImage.key;
+
+    let cancelled = false;
+    const objectUrl = URL.createObjectURL(initialImage.blob);
+
+    const hydrateImage = async () => {
+      try {
+        const img = await loadHtmlImage(objectUrl);
+        if (cancelled) return;
+        const rawW = img.naturalWidth || initialImage.attachment.width || 1280;
+        const rawH = img.naturalHeight || initialImage.attachment.height || 960;
+        const maxSide = 2400;
+        const scale = Math.max(rawW, rawH) > maxSide ? maxSide / Math.max(rawW, rawH) : 1;
+        const w = Math.max(64, Math.round(rawW * scale));
+        const h = Math.max(64, Math.round(rawH * scale));
+
+        const baseLayer: DrawingLayer = {
+          id: 'layer-1',
+          name: 'Image',
+          visible: true,
+          locked: false,
+          opacity: 1,
+        };
+        layerSeqRef.current = 2;
+        layersRef.current = [baseLayer];
+        setLayers([baseLayer]);
+        activeLayerIdRef.current = baseLayer.id;
+        setActiveLayerId(baseLayer.id);
+
+        const assetId = generateSafeId('img');
+        assetsMapRef.current.set(assetId, {
+          asset: {
+            id: assetId,
+            mimeType: initialImage.blob.type || 'image/png',
+            dataUrl: objectUrl,
+            width: w,
+            height: h,
+          },
+          image: img,
+        });
+
+        opsRef.current = [
+          {
+            kind: 'image',
+            layerId: baseLayer.id,
+            assetId,
+            image: img,
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+          },
+        ];
+        redoRef.current = [];
+        undoSnapshotsRef.current = [];
+        redoSnapshotsRef.current = [];
+        layerCanvasesRef.current.clear();
+        setBackground('plain');
+        setCropRect(null);
+        setTextDraft(null);
+        clearSelection();
+        setHasUnsavedChanges(false);
+        setCanvasDims({ width: w, height: h });
+
+        window.requestAnimationFrame(() => {
+          if (cancelled) return;
+          replayDrawingLayer();
+          syncHistoryCounts();
+          fitCanvasToViewport();
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Could not load image for editing.'
+          );
+        }
+      }
+    };
+
+    void hydrateImage();
+    return () => {
+      cancelled = true;
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [open, initialImage, clearSelection, replayDrawingLayer, syncHistoryCounts, fitCanvasToViewport]);
+
   // Hydrate initialDraft when opening in Design mode.
   useEffect(() => {
     if (!open) {
@@ -3364,6 +3693,7 @@ export function DrawingPadModal({
       if (!current) return;
       textDraftRef.current = null;
       setTextDraft(null);
+      setTextColorOpen(false);
       const editIdx = editingPlacedIndexRef.current;
       editingPlacedIndexRef.current = null;
       setEditingPlacedIndex(null);
@@ -3380,6 +3710,12 @@ export function DrawingPadModal({
             color,
             fontSize: textSize,
             bold: textBold,
+            underline: textUnderline,
+            align: textAlign,
+            bgStyle: textBgStyle,
+            fontFamily: textFont,
+            ...(current.maxWidth ? { maxWidth: Math.round(current.maxWidth) } : { maxWidth: undefined }),
+            ...(typeof current.rotation === 'number' ? { rotation: current.rotation } : {}),
           };
           if (autoSelect) {
             setSelectedOpIndices([editIdx]);
@@ -3406,6 +3742,12 @@ export function DrawingPadModal({
           color,
           fontSize: textSize,
           bold: textBold,
+          underline: textUnderline,
+          align: textAlign,
+          bgStyle: textBgStyle,
+          fontFamily: textFont,
+          ...(current.maxWidth ? { maxWidth: Math.round(current.maxWidth) } : {}),
+          ...(typeof current.rotation === 'number' ? { rotation: current.rotation } : {}),
         });
         if (autoSelect) {
           setSelectedOpIndices([newIdx]);
@@ -3414,8 +3756,30 @@ export function DrawingPadModal({
         }
       }
     },
-    [clearSelection, color, pushOp, recordUndoSnapshot, replayDrawingLayer, syncHistoryCounts, textBold, textSize]
+    [
+      clearSelection,
+      color,
+      pushOp,
+      recordUndoSnapshot,
+      replayDrawingLayer,
+      syncHistoryCounts,
+      textAlign,
+      textBgStyle,
+      textBold,
+      textFont,
+      textSize,
+      textUnderline,
+    ]
   );
+
+  const cancelTextDraft = useCallback(() => {
+    textDraftRef.current = null;
+    setTextDraft(null);
+    setTextColorOpen(false);
+    setTextSizeOpen(false);
+    editingPlacedIndexRef.current = null;
+    setEditingPlacedIndex(null);
+  }, []);
 
   const commitDimensionDraft = useCallback(
     (options?: { autoSelect?: boolean }) => {
@@ -3625,8 +3989,23 @@ export function DrawingPadModal({
   const handleUndo = useCallback(() => {
     clearSelection();
     if (undoSnapshotsRef.current.length > 0) {
-      redoSnapshotsRef.current.push(cloneOpsList(opsRef.current));
-      opsRef.current = undoSnapshotsRef.current.pop()!;
+      const currentSnap = cloneOpsList(opsRef.current);
+      snapshotDimsRef.current.set(currentSnap, { ...canvasDimsRef.current });
+      redoSnapshotsRef.current.push(currentSnap);
+      const prevSnap = undoSnapshotsRef.current.pop()!;
+      const prevDims = snapshotDimsRef.current.get(prevSnap);
+      opsRef.current = prevSnap;
+      if (
+        prevDims &&
+        (prevDims.width !== canvasDimsRef.current.width ||
+          prevDims.height !== canvasDimsRef.current.height)
+      ) {
+        layerCanvasesRef.current.clear();
+        setCanvasDims(prevDims);
+        syncHistoryCounts();
+        setHasUnsavedChanges(true);
+        return;
+      }
       replayDrawingLayer();
       syncHistoryCounts();
       setHasUnsavedChanges(true);
@@ -3645,8 +4024,23 @@ export function DrawingPadModal({
   const handleRedo = useCallback(() => {
     clearSelection();
     if (redoSnapshotsRef.current.length > 0) {
-      undoSnapshotsRef.current.push(cloneOpsList(opsRef.current));
-      opsRef.current = redoSnapshotsRef.current.pop()!;
+      const currentSnap = cloneOpsList(opsRef.current);
+      snapshotDimsRef.current.set(currentSnap, { ...canvasDimsRef.current });
+      undoSnapshotsRef.current.push(currentSnap);
+      const nextSnap = redoSnapshotsRef.current.pop()!;
+      const nextDims = snapshotDimsRef.current.get(nextSnap);
+      opsRef.current = nextSnap;
+      if (
+        nextDims &&
+        (nextDims.width !== canvasDimsRef.current.width ||
+          nextDims.height !== canvasDimsRef.current.height)
+      ) {
+        layerCanvasesRef.current.clear();
+        setCanvasDims(nextDims);
+        syncHistoryCounts();
+        setHasUnsavedChanges(true);
+        return;
+      }
       replayDrawingLayer();
       syncHistoryCounts();
       setHasUnsavedChanges(true);
@@ -4100,10 +4494,21 @@ export function DrawingPadModal({
       if (!op) return;
       if (op.kind === 'text') {
         setEditingPlacedIndex(idx);
+        editingPlacedIndexRef.current = idx;
         setColor(op.color);
         setTextSize(op.fontSize);
         setTextBold(op.bold);
-        setTextDraft({ x: op.x, y: op.y, text: op.text });
+        setTextUnderline(Boolean(op.underline));
+        setTextAlign(op.align || 'left');
+        setTextBgStyle(op.bgStyle || 'none');
+        setTextFont(op.fontFamily || 'outfit');
+        setTextDraft({
+          x: op.x,
+          y: op.y,
+          text: op.text,
+          maxWidth: op.maxWidth,
+          rotation: op.rotation || 0,
+        });
       } else if (op.kind === 'dimension') {
         setEditingPlacedIndex(idx);
         editingPlacedIndexRef.current = idx;
@@ -4969,55 +5374,243 @@ export function DrawingPadModal({
     return () => window.removeEventListener('paste', onPaste);
   }, [open, loadImageBlobIntoPlacement, placePastedText]);
 
+  const cancelCrop = useCallback(() => {
+    setCropRect(null);
+    setTool('select');
+  }, []);
+
+  const commitCrop = useCallback(() => {
+    const rect = cropRectRef.current;
+    if (!rect) return;
+    const cx = Math.max(0, Math.round(rect.x));
+    const cy = Math.max(0, Math.round(rect.y));
+    const cw = Math.max(32, Math.min(canvasDimsRef.current.width - cx, Math.round(rect.width)));
+    const ch = Math.max(32, Math.min(canvasDimsRef.current.height - cy, Math.round(rect.height)));
+
+    if (
+      cx === 0 &&
+      cy === 0 &&
+      cw === canvasDimsRef.current.width &&
+      ch === canvasDimsRef.current.height
+    ) {
+      setCropRect(null);
+      setTool('select');
+      return;
+    }
+
+    recordUndoSnapshot();
+    opsRef.current = opsRef.current.map((op) => translateOp(op, -cx, -cy));
+    layerCanvasesRef.current.clear();
+    setCropRect(null);
+    setTool('select');
+    setCanvasDims({ width: cw, height: ch });
+    syncHistoryCounts();
+    setHasUnsavedChanges(true);
+    showNotice(`Cropped to ${cw}×${ch}`);
+  }, [recordUndoSnapshot, showNotice, syncHistoryCounts]);
+
+  const handleCropDragStart = useCallback(
+    (
+      e: ReactPointerEvent<HTMLElement>,
+      handle: 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'
+    ) => {
+      const current = cropRectRef.current;
+      if (!current) return;
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      cropDragRef.current = {
+        handle,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        orig: { ...current },
+      };
+    },
+    []
+  );
+
+  const handleCropDragMove = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
+      const drag = cropDragRef.current;
+      if (!drag) return;
+      e.stopPropagation();
+      const dx = (e.clientX - drag.startClientX) / Math.max(0.1, zoom);
+      const dy = (e.clientY - drag.startClientY) / Math.max(0.1, zoom);
+      const cw = canvasDimsRef.current.width;
+      const ch = canvasDimsRef.current.height;
+      const minSize = 48;
+      let { x, y, width, height } = drag.orig;
+
+      if (drag.handle === 'move') {
+        x = Math.max(0, Math.min(cw - width, x + dx));
+        y = Math.max(0, Math.min(ch - height, y + dy));
+      } else {
+        let left = x;
+        let top = y;
+        let right = x + width;
+        let bottom = y + height;
+
+        if (drag.handle.includes('w')) {
+          left = Math.max(0, Math.min(right - minSize, x + dx));
+        }
+        if (drag.handle.includes('e')) {
+          right = Math.min(cw, Math.max(left + minSize, x + width + dx));
+        }
+        if (drag.handle.includes('n')) {
+          top = Math.max(0, Math.min(bottom - minSize, y + dy));
+        }
+        if (drag.handle.includes('s')) {
+          bottom = Math.min(ch, Math.max(top + minSize, y + height + dy));
+        }
+        x = left;
+        y = top;
+        width = right - left;
+        height = bottom - top;
+      }
+
+      setCropRect({ x, y, width, height });
+    },
+    [zoom]
+  );
+
+  const handleCropDragEnd = useCallback((e: ReactPointerEvent<HTMLElement>) => {
+    if (!cropDragRef.current) return;
+    e.stopPropagation();
+    cropDragRef.current = null;
+  }, []);
+
+  const handleTextBoxDragStart = useCallback(
+    (
+      e: ReactPointerEvent<HTMLElement>,
+      handle: 'move' | 'w' | 'e' | 'nw' | 'ne' | 'sw' | 'se'
+    ) => {
+      const current = textDraftRef.current;
+      if (!current) return;
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      const renderedW =
+        current.maxWidth ||
+        textAreaRef.current?.offsetWidth ||
+        Math.max(260, Math.min(640, canvasDimsRef.current.width - current.x - 24));
+      textDragRef.current = {
+        handle,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origX: current.x,
+        origY: current.y,
+        origW: renderedW,
+        origFontSize: textSize,
+      };
+    },
+    [textSize]
+  );
+
+  const handleTextBoxDragMove = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
+      const drag = textDragRef.current;
+      if (!drag) return;
+      e.stopPropagation();
+      const dx = (e.clientX - drag.startClientX) / Math.max(0.1, zoom);
+      const dy = (e.clientY - drag.startClientY) / Math.max(0.1, zoom);
+      const cw = canvasDimsRef.current.width;
+      const ch = canvasDimsRef.current.height;
+      const minW = 110;
+
+      if (drag.handle === 'move') {
+        const nextX = Math.max(0, Math.min(cw - 60, drag.origX + dx));
+        const nextY = Math.max(0, Math.min(ch - 32, drag.origY + dy));
+        setTextDraft((prev) => (prev ? { ...prev, x: nextX, y: nextY } : null));
+        return;
+      }
+      if (drag.handle === 'e') {
+        const nextW = Math.max(minW, Math.min(cw - drag.origX, drag.origW + dx));
+        setTextDraft((prev) => (prev ? { ...prev, maxWidth: nextW } : null));
+        return;
+      }
+      if (drag.handle === 'w') {
+        const clampedDx = Math.max(-drag.origX, Math.min(drag.origW - minW, dx));
+        const nextX = drag.origX + clampedDx;
+        const nextW = Math.max(minW, drag.origW - clampedDx);
+        setTextDraft((prev) => (prev ? { ...prev, x: nextX, maxWidth: nextW } : null));
+        return;
+      }
+      // Corner resize scales font size and width proportionally.
+      const signX = drag.handle.includes('w') ? -1 : 1;
+      const scale = Math.max(0.35, Math.min(3.5, (drag.origW + dx * signX) / Math.max(80, drag.origW)));
+      const nextFont = Math.max(12, Math.min(180, Math.round(drag.origFontSize * scale)));
+      const nextW = Math.max(minW, Math.min(cw, Math.round(drag.origW * scale)));
+      setTextSize(nextFont);
+      setTextDraft((prev) => {
+        if (!prev) return null;
+        const nextX = drag.handle.includes('w')
+          ? Math.max(0, drag.origX + (drag.origW - nextW))
+          : prev.x;
+        return { ...prev, x: nextX, maxWidth: nextW };
+      });
+    },
+    [zoom]
+  );
+
+  const handleTextBoxDragEnd = useCallback((e: ReactPointerEvent<HTMLElement>) => {
+    if (!textDragRef.current) return;
+    e.stopPropagation();
+    textDragRef.current = null;
+  }, []);
+
+  const handleTextBoxPinchDown = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
+      if (e.pointerType !== 'touch') return;
+      const pinch = textPinchRef.current;
+      pinch.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch.pointers.size === 2) {
+        const pts = Array.from(pinch.pointers.values());
+        pinch.startDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        pinch.startFontSize = textSize;
+        pinch.startMaxWidth = textDraftRef.current?.maxWidth || textAreaRef.current?.offsetWidth || 280;
+        e.stopPropagation();
+      }
+    },
+    [textSize]
+  );
+
+  const handleTextBoxPinchMove = useCallback((e: ReactPointerEvent<HTMLElement>) => {
+    const pinch = textPinchRef.current;
+    if (!pinch.pointers.has(e.pointerId)) return;
+    pinch.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch.pointers.size === 2 && pinch.startDist > 0) {
+      e.stopPropagation();
+      const pts = Array.from(pinch.pointers.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const scale = Math.max(0.35, Math.min(3.5, dist / pinch.startDist));
+      const nextFont = Math.max(12, Math.min(180, Math.round(pinch.startFontSize * scale)));
+      const nextW = Math.max(110, Math.round(pinch.startMaxWidth * scale));
+      setTextSize(nextFont);
+      setTextDraft((prev) => (prev ? { ...prev, maxWidth: nextW } : null));
+    }
+  }, []);
+
+  const handleTextBoxPinchUp = useCallback((e: ReactPointerEvent<HTMLElement>) => {
+    textPinchRef.current.pointers.delete(e.pointerId);
+    if (textPinchRef.current.pointers.size < 2) {
+      textPinchRef.current.startDist = 0;
+    }
+  }, []);
+
   const requestClose = useCallback(() => {
-    if (saving || publishing) return;
+    if (saving || publishing || saveChoiceBusy) return;
+    if (saveChoiceOpen) {
+      setSaveChoiceOpen(false);
+      return;
+    }
+    if (confirmSavePending) {
+      setConfirmSavePending(false);
+      return;
+    }
     if (pasteMenu) {
       setPasteMenu(null);
       return;
     }
-    if (pendingImage) {
-      discardPendingImage();
-      return;
-    }
-    if (dimensionDraft) {
-      setDimensionDraft(null);
-      setEditingPlacedIndex(null);
-      return;
-    }
-    if (textDraft) {
-      commitTextDraft();
-      return;
-    }
-    if (sizeArrowPickerOpen) {
-      setSizeArrowPickerOpen(false);
-      return;
-    }
-    if (selectedOpIndices.length > 0) {
-      clearSelection();
-      return;
-    }
-    if (subPopover !== 'none') {
-      setSubPopover('none');
-      return;
-    }
-    if (activePopover !== 'none') {
-      setActivePopover('none');
-      return;
-    }
-    if (!railPinned && railExpanded) {
-      setRailExpanded(false);
-      return;
-    }
-    if (!layoutMode.isWideStudio && sidebarOpen) {
-      setSidebarOpen(false);
-      return;
-    }
     if (confirmClear) {
       setConfirmClear(false);
-      return;
-    }
-    if (captionOpen) {
-      setCaptionOpen(false);
       return;
     }
     if (isFullScreen) {
@@ -5027,41 +5620,46 @@ export function DrawingPadModal({
       }
       return;
     }
-    const shouldWarnDiscard = isDesignMode ? hasUnsavedChanges : hasVisibleInk();
+    const hasPendingEdits = Boolean(
+      pendingImageRef.current ||
+        dimensionDraftRef.current ||
+        shapeLabelDraftRef.current ||
+        textDraftRef.current ||
+        cropRectRef.current
+    );
+    const shouldWarnDiscard = isDesignMode
+      ? hasUnsavedChanges || hasPendingEdits
+      : hasVisibleInk() || hasPendingEdits;
     if (shouldWarnDiscard && !confirmDiscard) {
       setConfirmDiscard(true);
       return;
     }
     onClose();
   }, [
-    activePopover,
-    captionOpen,
-    clearSelection,
-    commitTextDraft,
     confirmClear,
     confirmDiscard,
-    dimensionDraft,
-    discardPendingImage,
+    confirmSavePending,
     hasUnsavedChanges,
     hasVisibleInk,
     isDesignMode,
     isFullScreen,
-    layoutMode.isWideStudio,
     onClose,
     pasteMenu,
-    pendingImage,
     publishing,
-    railExpanded,
-    railPinned,
+    saveChoiceBusy,
+    saveChoiceOpen,
     saving,
-    selectedOpIndices.length,
-    sidebarOpen,
-    sizeArrowPickerOpen,
-    subPopover,
-    textDraft,
   ]);
 
   const unwindOneLayer = useCallback((): boolean => {
+    if (saveChoiceOpenRef.current) {
+      if (!saveChoiceBusy) setSaveChoiceOpen(false);
+      return true;
+    }
+    if (confirmSavePending) {
+      setConfirmSavePending(false);
+      return true;
+    }
     if (svgImportOpen) {
       setSvgImportOpen(false);
       return true;
@@ -5096,7 +5694,11 @@ export function DrawingPadModal({
       return true;
     }
     if (textDraftRef.current) {
-      commitTextDraft();
+      cancelTextDraft();
+      return true;
+    }
+    if (cropRectRef.current) {
+      cancelCrop();
       return true;
     }
     if (sizeArrowPickerOpenRef.current) {
@@ -5138,11 +5740,13 @@ export function DrawingPadModal({
     return true;
   }, [
     activePopover,
+    cancelCrop,
+    cancelTextDraft,
     captionOpen,
     clearSelection,
-    commitTextDraft,
     confirmClear,
     confirmDiscard,
+    confirmSavePending,
     discardPendingImage,
     isFullScreen,
     layoutMode.isWideStudio,
@@ -5151,6 +5755,7 @@ export function DrawingPadModal({
     railExpanded,
     railPinned,
     requestClose,
+    saveChoiceBusy,
     saveMyShapeOpen,
     sidebarOpen,
     subPopover,
@@ -5923,12 +6528,16 @@ export function DrawingPadModal({
       return;
     }
 
+    if (tool === 'crop') {
+      return;
+    }
+
     if (tool === 'text') {
       if (!ensureActiveLayerEditable()) return;
       const clampedX = Math.max(16, Math.min(canvasDims.width - 120, snappedPt.x));
       const clampedY = Math.max(16, Math.min(canvasDims.height - 80, snappedPt.y));
       setEditingPlacedIndex(null);
-      setTextDraft({ x: clampedX, y: clampedY, text: '' });
+      setTextDraft({ x: clampedX, y: clampedY, text: '', maxWidth: Math.min(480, Math.max(260, canvasDims.width - clampedX - 24)), rotation: 0 });
       return;
     }
 
@@ -6381,8 +6990,8 @@ export function DrawingPadModal({
       id: initialDraft?.id || generateSafeId('dsg'),
       ownerUid: initialDraft?.ownerUid || '',
       title: designTitle.trim().slice(0, MAX_DESIGN_TITLE_LEN) || 'Untitled Design',
-      artboardWidth: canvasDims.width,
-      artboardHeight: canvasDims.height,
+      artboardWidth: (canvasDims.width === 1280 ? 1280 : 1920),
+      artboardHeight: (canvasDims.height === 1600 ? 1600 : 1280),
       background,
       paperTone,
       gridSize,
@@ -6444,10 +7053,53 @@ export function DrawingPadModal({
     }
   };
 
-  const handleSave = async () => {
-    if (saving || publishing) return;
-    await flushPendingPlacements();
+  const getHasPendingDraftRefs = () =>
+    Boolean(
+      cropRectRef.current ||
+        textDraftRef.current ||
+        pendingImageRef.current ||
+        dimensionDraftRef.current ||
+        shapeLabelDraftRef.current
+    );
 
+  const discardAllPendingDrafts = () => {
+    if (pendingImageRef.current) discardPendingImage();
+    if (dimensionDraftRef.current) {
+      editingPlacedIndexRef.current = null;
+      setEditingPlacedIndex(null);
+      setDimensionDraft(null);
+    }
+    if (shapeLabelDraftRef.current) {
+      setShapeLabelDraft(null);
+    }
+    if (textDraftRef.current) cancelTextDraft();
+    if (cropRectRef.current) cancelCrop();
+  };
+
+  const applyAllPendingDrafts = async () => {
+    if (pendingImageRef.current) {
+      commitPendingImage({ autoSelect: false });
+      await new Promise((r) => window.setTimeout(r, 30));
+    }
+    if (dimensionDraftRef.current) {
+      commitDimensionDraft({ autoSelect: false });
+      await new Promise((r) => window.setTimeout(r, 30));
+    }
+    if (shapeLabelDraftRef.current) {
+      commitShapeLabelDraft();
+      await new Promise((r) => window.setTimeout(r, 30));
+    }
+    if (textDraftRef.current) {
+      commitTextDraft({ autoSelect: false });
+      await new Promise((r) => window.setTimeout(r, 30));
+    }
+    if (cropRectRef.current) {
+      commitCrop();
+      await new Promise((r) => window.setTimeout(r, 50));
+    }
+  };
+
+  const executeSave = async () => {
     if (isDesignMode && onSaveDraft) {
       setSaving(true);
       setErrorMsg(null);
@@ -6466,6 +7118,13 @@ export function DrawingPadModal({
       return;
     }
 
+    if (isEditingExistingImage && initialImage) {
+      setActivePopover('none');
+      setErrorMsg(null);
+      setSaveChoiceOpen(true);
+      return;
+    }
+
     if (!hasVisibleInk() || !onSave) return;
     setSaving(true);
     setErrorMsg(null);
@@ -6478,6 +7137,57 @@ export function DrawingPadModal({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not save drawing. Please try again.');
       setSaving(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (saving || publishing || saveChoiceBusy) return;
+    if (getHasPendingDraftRefs()) {
+      setActivePopover('none');
+      setConfirmSavePending(true);
+      return;
+    }
+    await executeSave();
+  };
+
+  const handleApplyAndSave = async () => {
+    setConfirmSavePending(false);
+    await applyAllPendingDrafts();
+    await executeSave();
+  };
+
+  const handleDiscardAndSave = async () => {
+    setConfirmSavePending(false);
+    discardAllPendingDrafts();
+    await new Promise((r) => window.setTimeout(r, 20));
+    await executeSave();
+  };
+
+  const handleSaveChoice = async (choice: 'overwrite' | 'new') => {
+    if (!initialImage || saveChoiceBusy) return;
+    setSaveChoiceBusy(choice);
+    setErrorMsg(null);
+    try {
+      const blob = await exportCompositeBlob();
+      const baseName = initialImage.attachment.name.replace(/\.[^.]+$/, '') || 'edited-image';
+      const filename =
+        choice === 'overwrite'
+          ? `${baseName}-edited.png`
+          : `${baseName}-copy-${Date.now().toString().slice(-4)}.png`;
+      const file = new File([blob], filename, { type: 'image/png' });
+      const target = { noteId: initialImage.noteId, attachment: initialImage.attachment };
+      if (choice === 'overwrite' && onSaveOverImage) {
+        await onSaveOverImage(file, target);
+      } else if (choice === 'new' && onSaveAsNewImage) {
+        await onSaveAsNewImage(file, caption.trim(), target);
+      } else if (onSave) {
+        await onSave(file, caption.trim());
+      }
+      setSaveChoiceOpen(false);
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not save image. Please try again.');
+      setSaveChoiceBusy(null);
     }
   };
 
@@ -6552,6 +7262,19 @@ export function DrawingPadModal({
     if (nextTool !== 'select') {
       clearSelection();
     }
+    if (nextTool === 'crop') {
+      if (textDraftRef.current) {
+        commitTextDraft({ autoSelect: false });
+      }
+      setCropRect({
+        x: 0,
+        y: 0,
+        width: canvasDimsRef.current.width,
+        height: canvasDimsRef.current.height,
+      });
+    } else if (cropRectRef.current) {
+      setCropRect(null);
+    }
     if (isPointerGroupTool(nextTool)) {
       setLastPointerTool(nextTool);
     }
@@ -6586,6 +7309,7 @@ export function DrawingPadModal({
       activePopover !== 'optWeight' &&
       activePopover !== 'optFill' &&
       activePopover !== 'optArrow' &&
+      activePopover !== 'optTextSize' &&
       activePopover !== 'actions'
     ) {
       setOptionsPopoverAnchor(null);
@@ -6738,7 +7462,7 @@ export function DrawingPadModal({
   const cursorClass =
     tool === 'pan' || spacePressed
       ? 'cursor-grab active:cursor-grabbing'
-      : tool === 'select'
+      : tool === 'select' || tool === 'crop'
         ? 'cursor-default'
         : tool === 'text'
           ? 'cursor-text'
@@ -6782,13 +7506,14 @@ export function DrawingPadModal({
     if (tool === 'brush') return 'Brush';
     if (tool === 'eraser') return 'Eraser';
     if (tool === 'text') return 'Text';
+    if (tool === 'crop') return 'Crop';
     return getShapeDefinition(tool)?.label || 'Shape';
   })();
 
   const showStrokeControls =
     validSelectedIndices.length > 0
       ? selectedLineStyledIndices.length > 0
-      : tool !== 'eraser' && tool !== 'text' && tool !== 'pan';
+      : tool !== 'eraser' && tool !== 'text' && tool !== 'pan' && tool !== 'crop';
   const showFillControls =
     selectedFillableShapeIndices.length > 0 ||
     (validSelectedIndices.length === 0 && isShapeTool(tool) && isFillableShapeTool(tool));
@@ -6796,7 +7521,9 @@ export function DrawingPadModal({
     selectedArrowShapeIndices.length > 0 ||
     (validSelectedIndices.length === 0 && isShapeTool(tool) && isArrowShapeTool(tool));
   const showColorControls =
-    validSelectedIndices.length > 0 ? Boolean(firstSelectedColorOp) : tool !== 'eraser' && tool !== 'pan';
+    validSelectedIndices.length > 0
+      ? Boolean(firstSelectedColorOp)
+      : tool !== 'eraser' && tool !== 'pan' && tool !== 'crop';
 
   const toggleRailPinned = () => {
     const next = !railPinned;
@@ -6853,7 +7580,7 @@ export function DrawingPadModal({
   };
 
   const toggleOptionsPopover = (
-    target: 'optLine' | 'optWeight' | 'optFill' | 'optArrow' | 'actions',
+    target: 'optLine' | 'optWeight' | 'optFill' | 'optArrow' | 'optTextSize' | 'actions',
     buttonEl: HTMLButtonElement
   ) => {
     if (activePopover === target) {
@@ -6868,7 +7595,7 @@ export function DrawingPadModal({
       vw - 16,
       target === 'optLine'
         ? 180
-        : target === 'optWeight'
+        : target === 'optWeight' || target === 'optTextSize'
           ? 240
           : target === 'actions'
             ? 248
@@ -8518,7 +9245,17 @@ export function DrawingPadModal({
             ) : (
               <button
                 type="button"
-                disabled={!hasInk || saving}
+                disabled={
+                  (!hasInk &&
+                    !isEditingExistingImage &&
+                    !pendingImage &&
+                    !dimensionDraft &&
+                    !shapeLabelDraft &&
+                    !textDraft &&
+                    !cropRect) ||
+                  saving ||
+                  Boolean(saveChoiceBusy)
+                }
                 onClick={() => void handleSave()}
                 aria-label={saving ? 'Saving drawing' : 'Save drawing'}
                 title="Save drawing"
@@ -8526,7 +9263,11 @@ export function DrawingPadModal({
                   isStudioLayout ? 'min-h-[30px] px-3' : 'min-w-[36px] min-h-[36px]'
                 } rounded-lg bg-[#2563EB] dark:bg-[#3B82F6] text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40 hover:opacity-95 whitespace-nowrap shrink-0`}
               >
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-[17px] h-[17px]" strokeWidth={2} />}
+                {saving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-[16px] h-[16px]" strokeWidth={1.75} />
+                )}
                 {isStudioLayout && <span>{saving ? 'Saving…' : 'Save'}</span>}
               </button>
             )}
@@ -9009,24 +9750,26 @@ export function DrawingPadModal({
 
                 {tool === 'text' && (
                   <div className="flex items-center gap-0.5 shrink-0">
-                    {FONT_SIZE_PRESETS.map((preset) => (
-                      <button
-                        key={`opt-txt-${preset.label}`}
-                        type="button"
-                        onClick={() => setTextSize(preset.size)}
-                        className={`w-7 h-7 rounded-md text-[11px] font-semibold transition-colors ${
-                          textSize === preset.size
-                            ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] dark:text-white'
-                            : 'hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      onClick={(e) => toggleOptionsPopover('optTextSize', e.currentTarget)}
+                      aria-label="Text size"
+                      title="Text size"
+                      className={`h-7 px-1.5 rounded-md inline-flex items-center gap-0.5 border text-[11px] font-medium tabular-nums shrink-0 transition-colors ${
+                        activePopover === 'optTextSize'
+                          ? 'bg-[#2563EB]/12 border-[#2563EB]/40 text-[#2563EB] dark:bg-[#3B82F6]/20 dark:border-[#3B82F6]/50 dark:text-[#60A5FA]'
+                          : 'bg-white dark:bg-[#2B2F37] border-slate-900/[0.08] dark:border-white/[0.08] hover:border-slate-900/20 dark:hover:border-white/20'
+                      }`}
+                    >
+                      <span>{textSize}px</span>
+                      <ChevronDown className="w-3 h-3 opacity-60" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => setTextBold((v) => !v)}
+                      aria-pressed={textBold}
                       aria-label="Toggle bold text"
+                      title="Bold"
                       className={`w-7 h-7 rounded-md text-[11px] font-bold transition-colors ${
                         textBold
                           ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] dark:text-white'
@@ -9034,6 +9777,20 @@ export function DrawingPadModal({
                       }`}
                     >
                       B
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTextUnderline((v) => !v)}
+                      aria-pressed={textUnderline}
+                      aria-label="Toggle underline text"
+                      title="Underline"
+                      className={`w-7 h-7 rounded-md inline-flex items-center justify-center transition-colors ${
+                        textUnderline
+                          ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] dark:text-white'
+                          : 'hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <Underline className="w-3.5 h-3.5" strokeWidth={2.25} />
                     </button>
                   </div>
                 )}
@@ -9070,40 +9827,107 @@ export function DrawingPadModal({
                 )}
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSnapToGrid((v) => !v);
-                    setHasUnsavedChanges(true);
-                  }}
-                  aria-pressed={snapToGrid}
-                  title={`Snap to ${gridSize}px grid (${snapToGrid ? 'On' : 'Off'})`}
-                  className={`h-7 px-1.5 sm:px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 border transition-colors whitespace-nowrap shrink-0 ${
-                    snapToGrid
-                      ? 'bg-[#2563EB]/12 border-[#2563EB]/35 text-[#2563EB] dark:bg-[#3B82F6]/20 dark:border-[#3B82F6]/45 dark:text-[#60A5FA]'
-                      : 'border-transparent text-slate-600 dark:text-[#9AA1AE] hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
-                  }`}
-                >
-                  <Magnet className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Grid</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAngleSnap((v) => !v);
-                    setHasUnsavedChanges(true);
-                  }}
-                  aria-pressed={angleSnap}
-                  title={`15° angle snap (${angleSnap ? 'On' : 'Off'})`}
-                  className={`h-7 px-1.5 sm:px-2 rounded-md text-[11px] font-medium tabular-nums border transition-colors whitespace-nowrap shrink-0 ${
-                    angleSnap
-                      ? 'bg-[#2563EB]/12 border-[#2563EB]/35 text-[#2563EB] dark:bg-[#3B82F6]/20 dark:border-[#3B82F6]/45 dark:text-[#60A5FA]'
-                      : 'border-transparent text-slate-600 dark:text-[#9AA1AE] hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
-                  }`}
-                >
-                  15°
-                </button>
+              <div className="flex items-center gap-0.5 shrink-0">
+                {(() => {
+                  const pendingAction = pendingImage
+                    ? {
+                        label: 'image placement',
+                        onCancel: discardPendingImage,
+                        onApply: () => commitPendingImage(),
+                      }
+                    : dimensionDraft
+                      ? {
+                          label: 'measurement',
+                          onCancel: () => {
+                            editingPlacedIndexRef.current = null;
+                            setEditingPlacedIndex(null);
+                            setDimensionDraft(null);
+                          },
+                          onApply: () => commitDimensionDraft(),
+                        }
+                      : shapeLabelDraft
+                        ? {
+                            label: 'label',
+                            onCancel: () => setShapeLabelDraft(null),
+                            onApply: () => commitShapeLabelDraft(),
+                          }
+                        : textDraft
+                          ? {
+                              label: 'text',
+                              onCancel: cancelTextDraft,
+                              onApply: () => commitTextDraft(),
+                            }
+                          : cropRect
+                            ? {
+                                label: 'crop',
+                                onCancel: cancelCrop,
+                                onApply: commitCrop,
+                              }
+                            : null;
+
+                  if (pendingAction) {
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          onClick={pendingAction.onCancel}
+                          aria-label={`Cancel ${pendingAction.label}`}
+                          title={`Cancel ${pendingAction.label}`}
+                          className="w-8 h-7 rounded-md inline-flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"
+                        >
+                          <X className="w-[18px] h-[18px]" strokeWidth={2.5} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={pendingAction.onApply}
+                          aria-label={`Apply ${pendingAction.label}`}
+                          title={`Apply ${pendingAction.label}`}
+                          className="w-8 h-7 rounded-md inline-flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors shrink-0"
+                        >
+                          <Check className="w-[18px] h-[18px]" strokeWidth={2.5} />
+                        </button>
+                      </>
+                    );
+                  }
+
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSnapToGrid((v) => !v);
+                          setHasUnsavedChanges(true);
+                        }}
+                      aria-pressed={snapToGrid}
+                      title={`Snap to ${gridSize}px grid (${snapToGrid ? 'On' : 'Off'})`}
+                      className={`h-7 px-1.5 sm:px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 border transition-colors whitespace-nowrap shrink-0 ${
+                        snapToGrid
+                          ? 'bg-[#2563EB]/12 border-[#2563EB]/35 text-[#2563EB] dark:bg-[#3B82F6]/20 dark:border-[#3B82F6]/45 dark:text-[#60A5FA]'
+                          : 'border-transparent text-slate-600 dark:text-[#9AA1AE] hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <Magnet className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Grid</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAngleSnap((v) => !v);
+                        setHasUnsavedChanges(true);
+                      }}
+                      aria-pressed={angleSnap}
+                      title={`15° angle snap (${angleSnap ? 'On' : 'Off'})`}
+                      className={`h-7 px-1.5 sm:px-2 rounded-md text-[11px] font-medium tabular-nums border transition-colors whitespace-nowrap shrink-0 ${
+                        angleSnap
+                          ? 'bg-[#2563EB]/12 border-[#2563EB]/35 text-[#2563EB] dark:bg-[#3B82F6]/20 dark:border-[#3B82F6]/45 dark:text-[#60A5FA]'
+                          : 'border-transparent text-slate-600 dark:text-[#9AA1AE] hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
+                      }`}
+                    >
+                        15°
+                      </button>
+                    </>
+                  );
+                })()}
               </div>
             </>
           )}
@@ -9114,6 +9938,7 @@ export function DrawingPadModal({
               activePopover === 'optWeight' ||
               activePopover === 'optFill' ||
               activePopover === 'optArrow' ||
+              activePopover === 'optTextSize' ||
               activePopover === 'actions') && (
               <>
                 <div
@@ -9165,6 +9990,44 @@ export function DrawingPadModal({
                       </p>
                       {renderArrowHeadRow(false)}
                     </>
+                  )}
+                  {activePopover === 'optTextSize' && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between px-0.5">
+                        <span className="text-[10px] font-medium text-slate-500 dark:text-[#9AA1AE]">
+                          Text size
+                        </span>
+                        <span className="text-[11px] font-semibold tabular-nums text-slate-700 dark:text-[#ECEEF2]">
+                          {textSize}px
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {FONT_SIZE_PRESETS.map((preset) => (
+                          <button
+                            key={`pop-txt-${preset.label}`}
+                            type="button"
+                            onClick={() => setTextSize(preset.size)}
+                            className={`h-8 rounded-md text-xs font-semibold transition-colors ${
+                              textSize === preset.size
+                                ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] dark:text-white'
+                                : 'bg-[#ECEEF2] dark:bg-[#1A1C20] hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.1]'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="range"
+                        min={14}
+                        max={140}
+                        step={1}
+                        value={textSize}
+                        onChange={(e) => setTextSize(Number(e.target.value))}
+                        aria-label="Custom text size"
+                        className="w-full accent-[#2563EB] dark:accent-[#3B82F6]"
+                      />
+                    </div>
                   )}
                   {activePopover === 'actions' && selectionActionsPopoverContent}
                 </div>
@@ -9362,6 +10225,16 @@ export function DrawingPadModal({
                 <Type className="w-[18px] h-[18px]" strokeWidth={1.75} />
               </button>
 
+              <button
+                type="button"
+                onClick={() => selectTool('crop')}
+                aria-label="Crop canvas"
+                title="Crop image / canvas (freeform)"
+                className={`${toolBtnBase} ${tool === 'crop' ? toolBtnActive : toolBtnIdle}`}
+              >
+                <Crop className="w-[18px] h-[18px]" strokeWidth={1.75} />
+              </button>
+
               <div className="h-px w-6 bg-slate-900/[0.1] dark:bg-white/[0.1] my-0.5 shrink-0" />
 
               <button
@@ -9509,44 +10382,271 @@ export function DrawingPadModal({
               className="block absolute inset-0 pointer-events-none"
             />
 
-            {/* Inline floating text editor anchored in canvas space */}
-            {textDraft && (
-              <div
-                data-drawing-text-editor="true"
-                className="absolute z-30"
-                style={{
-                  left: textDraft.x,
-                  top: textDraft.y,
-                  maxWidth: Math.max(240, canvasDims.width - textDraft.x - 24),
-                }}
-              >
-                <textarea
-                  ref={textAreaRef}
-                  value={textDraft.text}
-                  rows={Math.max(1, textDraft.text.split(/\r?\n/).length)}
-                  onChange={(e) =>
-                    setTextDraft((prev) => (prev ? { ...prev, text: e.target.value } : null))
-                  }
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                      e.preventDefault();
-                      commitTextDraft();
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      setTextDraft(null);
-                    }
-                  }}
-                  placeholder="Type text…"
+            {/* Inline floating text editor anchored in canvas space with move, side wrap & corner/pinch resize */}
+            {textDraft && (() => {
+              const handleScale = Math.min(2.6, Math.max(0.75, 1 / Math.max(0.25, zoom)));
+              const boxWidth = textDraft.maxWidth || Math.min(480, Math.max(260, canvasDims.width - textDraft.x - 24));
+              const rotDeg = Math.round(((textDraft.rotation || 0) * 180) / Math.PI);
+              const padX = textBgStyle !== 'none' ? Math.max(10, textSize * 0.3) : 6;
+              const padY = textBgStyle !== 'none' ? Math.max(4, textSize * 0.14) : 4;
+              const previewTextColor =
+                textBgStyle === 'solid'
+                  ? getContrastingTextColor(color)
+                  : textBgStyle === 'translucent'
+                    ? '#FFFFFF'
+                    : color;
+              const previewBgColor =
+                textBgStyle === 'solid'
+                  ? color
+                  : textBgStyle === 'translucent'
+                    ? `${color}55`
+                    : 'transparent';
+              const handleSize = Math.round(14 * handleScale);
+              const sideHandleH = Math.round(28 * handleScale);
+              const sideHandleW = Math.round(8 * handleScale);
+
+              return (
+                <div
+                  data-drawing-text-editor="true"
+                  onPointerDown={handleTextBoxPinchDown}
+                  onPointerMove={handleTextBoxPinchMove}
+                  onPointerUp={handleTextBoxPinchUp}
+                  onPointerCancel={handleTextBoxPinchUp}
+                  className="absolute z-30 touch-none"
                   style={{
-                    color,
-                    fontSize: textSize,
-                    fontWeight: textBold ? 700 : 500,
-                    lineHeight: 1.28,
+                    left: textDraft.x,
+                    top: textDraft.y,
+                    width: boxWidth,
+                    transform: rotDeg !== 0 ? `rotate(${rotDeg}deg)` : undefined,
+                    transformOrigin: 'center center',
                   }}
-                  className="min-w-[260px] bg-transparent border-2 border-dashed border-[#2563EB]/70 dark:border-[#3B82F6]/80 rounded-md px-2 py-1 resize-none focus:outline-none placeholder:opacity-40"
-                />
-              </div>
-            )}
+                >
+                  {/* Top drag-to-move bar */}
+                  <div
+                    onPointerDown={(e) => handleTextBoxDragStart(e, 'move')}
+                    onPointerMove={handleTextBoxDragMove}
+                    onPointerUp={handleTextBoxDragEnd}
+                    onPointerCancel={handleTextBoxDragEnd}
+                    title="Drag to move text"
+                    className="absolute inset-x-0 cursor-move flex items-center justify-center touch-none"
+                    style={{
+                      top: -Math.round(20 * handleScale),
+                      height: Math.round(20 * handleScale),
+                    }}
+                  >
+                    <span
+                      className="rounded-full bg-[#2563EB] dark:bg-[#3B82F6] shadow-sm"
+                      style={{
+                        width: Math.round(40 * handleScale),
+                        height: Math.round(5 * handleScale),
+                      }}
+                    />
+                  </div>
+
+                  {/* Dashed selection frame */}
+                  <div
+                    className="relative border-2 border-dashed border-[#2563EB] dark:border-[#3B82F6] rounded-md"
+                    style={{
+                      backgroundColor: previewBgColor,
+                      borderRadius: textBgStyle !== 'none' ? Math.min(14, textSize * 0.28) : 6,
+                    }}
+                  >
+                    <textarea
+                      ref={textAreaRef}
+                      value={textDraft.text}
+                      rows={Math.max(1, textDraft.text.split(/\r?\n/).length)}
+                      onChange={(e) =>
+                        setTextDraft((prev) => (prev ? { ...prev, text: e.target.value } : null))
+                      }
+                      onKeyDown={(e) => {
+                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                          e.preventDefault();
+                          commitTextDraft();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          cancelTextDraft();
+                        }
+                      }}
+                      placeholder="Type text…"
+                      style={{
+                        color: previewTextColor,
+                        fontSize: textSize,
+                        fontWeight: textBold ? 700 : 500,
+                        textDecoration: textUnderline ? 'underline' : 'none',
+                        fontFamily: getTextFontCss(textFont),
+                        textAlign,
+                        lineHeight: 1.28,
+                        padding: `${padY}px ${padX}px`,
+                      }}
+                      className="w-full bg-transparent resize-none focus:outline-none placeholder:opacity-45 overflow-hidden block"
+                    />
+
+                    {/* Side handles for wrapping / reflowing text width */}
+                    {(['w', 'e'] as const).map((side) => (
+                      <button
+                        key={`txt-side-${side}`}
+                        type="button"
+                        aria-label={side === 'w' ? 'Resize text width from left' : 'Resize text width from right'}
+                        onPointerDown={(e) => handleTextBoxDragStart(e, side)}
+                        onPointerMove={handleTextBoxDragMove}
+                        onPointerUp={handleTextBoxDragEnd}
+                        onPointerCancel={handleTextBoxDragEnd}
+                        style={{
+                          width: sideHandleW,
+                          height: sideHandleH,
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          left: side === 'w' ? -sideHandleW / 2 - 1 : undefined,
+                          right: side === 'e' ? -sideHandleW / 2 - 1 : undefined,
+                        }}
+                        className="absolute rounded-full bg-white dark:bg-[#22252B] border-2 border-[#2563EB] dark:border-[#3B82F6] shadow-md cursor-ew-resize touch-none"
+                      />
+                    ))}
+
+                    {/* Corner handles for proportional font + box resize */}
+                    {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                      <button
+                        key={`txt-corner-${corner}`}
+                        type="button"
+                        aria-label={`Resize text ${corner}`}
+                        onPointerDown={(e) => handleTextBoxDragStart(e, corner)}
+                        onPointerMove={handleTextBoxDragMove}
+                        onPointerUp={handleTextBoxDragEnd}
+                        onPointerCancel={handleTextBoxDragEnd}
+                        style={{
+                          width: handleSize,
+                          height: handleSize,
+                          top: corner.includes('n') ? -handleSize / 2 : undefined,
+                          bottom: corner.includes('s') ? -handleSize / 2 : undefined,
+                          left: corner.includes('w') ? -handleSize / 2 : undefined,
+                          right: corner.includes('e') ? -handleSize / 2 : undefined,
+                        }}
+                        className={`absolute rounded-full bg-white dark:bg-[#22252B] border-2 border-[#2563EB] dark:border-[#3B82F6] shadow-md touch-none ${
+                          corner === 'nw' || corner === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Freeform Image Crop Overlay */}
+            {cropRect && (() => {
+              const handleScale = Math.min(2.8, Math.max(0.75, 1 / Math.max(0.25, zoom)));
+              const cornerSz = Math.round(18 * handleScale);
+              const edgeThick = Math.round(7 * handleScale);
+              const edgeLen = Math.round(34 * handleScale);
+              return (
+                <div
+                  data-drawing-crop-overlay="true"
+                  className="absolute inset-0 z-30 select-none touch-none"
+                >
+                  {/* Outside scrim strips */}
+                  <div
+                    className="absolute bg-black/55 pointer-events-none"
+                    style={{ left: 0, top: 0, right: 0, height: cropRect.y }}
+                  />
+                  <div
+                    className="absolute bg-black/55 pointer-events-none"
+                    style={{
+                      left: 0,
+                      top: cropRect.y + cropRect.height,
+                      right: 0,
+                      bottom: 0,
+                    }}
+                  />
+                  <div
+                    className="absolute bg-black/55 pointer-events-none"
+                    style={{ left: 0, top: cropRect.y, width: cropRect.x, height: cropRect.height }}
+                  />
+                  <div
+                    className="absolute bg-black/55 pointer-events-none"
+                    style={{
+                      left: cropRect.x + cropRect.width,
+                      top: cropRect.y,
+                      right: 0,
+                      height: cropRect.height,
+                    }}
+                  />
+
+                  {/* Active crop rectangle */}
+                  <div
+                    onPointerDown={(e) => handleCropDragStart(e, 'move')}
+                    onPointerMove={handleCropDragMove}
+                    onPointerUp={handleCropDragEnd}
+                    onPointerCancel={handleCropDragEnd}
+                    style={{
+                      left: cropRect.x,
+                      top: cropRect.y,
+                      width: cropRect.width,
+                      height: cropRect.height,
+                    }}
+                    className="absolute border-2 border-dashed border-white shadow-[0_0_0_1px_rgba(37,99,235,0.9)] cursor-move touch-none"
+                  >
+                    {/* Live tabular dimensions readout */}
+                    <div
+                      className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded bg-black/65 text-white font-medium tabular-nums whitespace-nowrap"
+                      style={{ fontSize: Math.max(11, Math.round(13 * handleScale)) }}
+                    >
+                      {Math.round(cropRect.width)} × {Math.round(cropRect.height)}
+                    </div>
+
+                    {/* 4 corner handles */}
+                    {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                      <button
+                        key={`crop-${corner}`}
+                        type="button"
+                        aria-label={`Crop corner ${corner}`}
+                        onPointerDown={(e) => handleCropDragStart(e, corner)}
+                        onPointerMove={handleCropDragMove}
+                        onPointerUp={handleCropDragEnd}
+                        onPointerCancel={handleCropDragEnd}
+                        style={{
+                          width: cornerSz,
+                          height: cornerSz,
+                          top: corner.includes('n') ? -cornerSz / 2 : undefined,
+                          bottom: corner.includes('s') ? -cornerSz / 2 : undefined,
+                          left: corner.includes('w') ? -cornerSz / 2 : undefined,
+                          right: corner.includes('e') ? -cornerSz / 2 : undefined,
+                        }}
+                        className={`absolute rounded-sm bg-white border-2 border-[#2563EB] shadow-md touch-none ${
+                          corner === 'nw' || corner === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'
+                        }`}
+                      />
+                    ))}
+
+                    {/* 4 edge handles */}
+                    {(['n', 's', 'w', 'e'] as const).map((edge) => {
+                      const isHoriz = edge === 'n' || edge === 's';
+                      return (
+                        <button
+                          key={`crop-${edge}`}
+                          type="button"
+                          aria-label={`Crop edge ${edge}`}
+                          onPointerDown={(e) => handleCropDragStart(e, edge)}
+                          onPointerMove={handleCropDragMove}
+                          onPointerUp={handleCropDragEnd}
+                          onPointerCancel={handleCropDragEnd}
+                          style={{
+                            width: isHoriz ? edgeLen : edgeThick,
+                            height: isHoriz ? edgeThick : edgeLen,
+                            left: isHoriz ? '50%' : edge === 'w' ? -edgeThick / 2 : undefined,
+                            right: edge === 'e' ? -edgeThick / 2 : undefined,
+                            top: !isHoriz ? '50%' : edge === 'n' ? -edgeThick / 2 : undefined,
+                            bottom: edge === 's' ? -edgeThick / 2 : undefined,
+                            transform: isHoriz ? 'translateX(-50%)' : 'translateY(-50%)',
+                          }}
+                          className={`absolute rounded-full bg-white border border-[#2563EB] shadow-md touch-none ${
+                            isHoriz ? 'cursor-ns-resize' : 'cursor-ew-resize'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Pending Imported/Pasted Image Move & Resize Overlay */}
             {pendingImage && (
@@ -9918,7 +11018,7 @@ export function DrawingPadModal({
             </div>
           )}
 
-          {/* Floating Image Placement Controls */}
+          {/* Floating Image Placement Controls (confirm/cancel via second top bar X and ✓) */}
           {pendingImage && (
             <div
               data-drawing-image-overlay="true"
@@ -9928,7 +11028,7 @@ export function DrawingPadModal({
                   : 'bottom-3'
               }`}
             >
-              <span className="hidden sm:inline text-xs text-slate-500 dark:text-[#9AA1AE] whitespace-nowrap">
+              <span className="text-xs text-slate-500 dark:text-[#9AA1AE] whitespace-nowrap">
                 Drag to move · Corner to resize
               </span>
               <button
@@ -9943,20 +11043,6 @@ export function DrawingPadModal({
                 }`}
               >
                 {lockAspectRatio ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={discardPendingImage}
-                className="min-h-[36px] px-3 rounded-lg text-xs font-medium bg-[#ECEEF2] dark:bg-[#1A1C20] whitespace-nowrap"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => commitPendingImage()}
-                className="min-h-[36px] px-3.5 rounded-lg bg-[#2563EB] dark:bg-[#3B82F6] text-white text-xs font-semibold whitespace-nowrap"
-              >
-                Place
               </button>
             </div>
           )}
@@ -10024,27 +11110,8 @@ export function DrawingPadModal({
                         )}px)`
                       : 'e.g. 2400 mm · Studs 400 OC'
                   }
-                  className="w-44 sm:w-56 min-h-[34px] px-2.5 rounded-lg bg-[#ECEEF2] dark:bg-[#1A1C20] border border-slate-900/[0.08] dark:border-white/[0.08] text-xs font-medium focus:outline-none focus:border-[#2563EB] dark:focus:border-[#3B82F6]"
+                  className="w-52 sm:w-64 min-h-[34px] px-2.5 rounded-lg bg-[#ECEEF2] dark:bg-[#1A1C20] border border-slate-900/[0.08] dark:border-white/[0.08] text-xs font-medium focus:outline-none focus:border-[#2563EB] dark:focus:border-[#3B82F6]"
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    editingPlacedIndexRef.current = null;
-                    setEditingPlacedIndex(null);
-                    setDimensionDraft(null);
-                  }}
-                  className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-500/10 shrink-0"
-                  aria-label="Cancel measurement"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => commitDimensionDraft()}
-                  className="min-h-[34px] px-3 rounded-lg bg-[#2563EB] dark:bg-[#3B82F6] text-white text-xs font-semibold whitespace-nowrap shrink-0"
-                >
-                  {editingPlacedIndex !== null ? 'Save' : 'Place'}
-                </button>
               </div>
             </div>
           )}
@@ -10077,77 +11144,249 @@ export function DrawingPadModal({
                   }
                 }}
                 placeholder={getShapeLabelPlaceholder(shapeLabelDraft.tool)}
-                className="w-48 sm:w-64 min-h-[34px] px-2.5 rounded-lg bg-[#ECEEF2] dark:bg-[#1A1C20] border border-slate-900/[0.08] dark:border-white/[0.08] text-xs font-medium focus:outline-none focus:border-[#2563EB] dark:focus:border-[#3B82F6]"
+                className="w-52 sm:w-64 min-h-[34px] px-2.5 rounded-lg bg-[#ECEEF2] dark:bg-[#1A1C20] border border-slate-900/[0.08] dark:border-white/[0.08] text-xs font-medium focus:outline-none focus:border-[#2563EB] dark:focus:border-[#3B82F6]"
               />
-              <button
-                type="button"
-                onClick={() => setShapeLabelDraft(null)}
-                className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-500/10 shrink-0"
-                aria-label="Cancel label"
-              >
-                <X className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => commitShapeLabelDraft()}
-                className="min-h-[34px] px-3 rounded-lg bg-[#2563EB] dark:bg-[#3B82F6] text-white text-xs font-semibold whitespace-nowrap shrink-0"
-              >
-                Save
-              </button>
             </div>
           )}
 
-          {/* Floating Text Controls while placing text */}
+          {/* Floating Text Controls while typing/editing text (reuses top-bar X and ✓) */}
           {textDraft && (
             <div
               data-drawing-text-editor="true"
-              className={`absolute left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 px-2 py-1.5 rounded-xl bg-white dark:bg-[#22252B] border border-slate-900/[0.12] dark:border-white/[0.12] shadow-2xl max-w-[calc(100%-16px)] ${
+              className={`absolute left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-1.5 max-w-[calc(100%-16px)] ${
                 isFullScreen
                   ? 'bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))]'
                   : 'bottom-3'
               }`}
             >
-              {FONT_SIZE_PRESETS.map((preset) => (
+              {textColorOpen && (
+                <div className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white dark:bg-[#22252B] border border-slate-900/[0.12] dark:border-white/[0.12] shadow-2xl">
+                  {SWATCH_COLORS.map((swatch) => (
+                    <button
+                      key={`txt-swatch-${swatch}`}
+                      type="button"
+                      aria-label={`Set text color ${swatch}`}
+                      onClick={() => {
+                        setColor(swatch);
+                        setTextColorOpen(false);
+                      }}
+                      className={`w-6 h-6 rounded-full border transition-transform ${
+                        color.toLowerCase() === swatch.toLowerCase()
+                          ? 'border-[#2563EB] scale-110 ring-2 ring-[#2563EB]/30'
+                          : 'border-slate-900/20 dark:border-white/25'
+                      }`}
+                      style={{ backgroundColor: swatch }}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {textSizeOpen && (
+                <div className="w-[232px] p-2.5 rounded-xl bg-white dark:bg-[#22252B] border border-slate-900/[0.12] dark:border-white/[0.12] shadow-2xl space-y-2.5">
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="text-[10px] font-medium text-slate-500 dark:text-[#9AA1AE]">
+                      Text size
+                    </span>
+                    <span className="text-[11px] font-semibold tabular-nums text-slate-700 dark:text-[#ECEEF2]">
+                      {textSize}px
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {FONT_SIZE_PRESETS.map((preset) => (
+                      <button
+                        key={`flt-txt-${preset.label}`}
+                        type="button"
+                        onClick={() => setTextSize(preset.size)}
+                        className={`h-8 rounded-md text-xs font-semibold transition-colors ${
+                          textSize === preset.size
+                            ? 'bg-[#2563EB] dark:bg-[#3B82F6] text-white'
+                            : 'bg-[#ECEEF2] dark:bg-[#1A1C20] hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.1]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="range"
+                    min={14}
+                    max={140}
+                    step={1}
+                    value={textSize}
+                    onChange={(e) => setTextSize(Number(e.target.value))}
+                    aria-label="Custom text size"
+                    className="w-full accent-[#2563EB] dark:accent-[#3B82F6]"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center gap-1 px-2 py-1.5 rounded-xl bg-white dark:bg-[#22252B] border border-slate-900/[0.12] dark:border-white/[0.12] shadow-2xl overflow-x-auto max-w-full">
+                {/* Text size popover trigger, Bold, Underline */}
                 <button
-                  key={preset.label}
                   type="button"
-                  onClick={() => setTextSize(preset.size)}
-                  className={`min-w-[32px] min-h-[34px] rounded-md text-xs font-semibold shrink-0 ${
-                    textSize === preset.size
+                  onClick={() => {
+                    setTextColorOpen(false);
+                    setTextSizeOpen((v) => !v);
+                  }}
+                  aria-expanded={textSizeOpen}
+                  aria-label="Text size"
+                  title="Text size"
+                  className={`h-[34px] px-2 rounded-md inline-flex items-center gap-0.5 border text-xs font-semibold tabular-nums shrink-0 transition-colors ${
+                    textSizeOpen
+                      ? 'bg-[#2563EB]/12 border-[#2563EB]/40 text-[#2563EB] dark:bg-[#3B82F6]/20 dark:border-[#3B82F6]/50 dark:text-[#60A5FA]'
+                      : 'bg-[#ECEEF2] dark:bg-[#1A1C20] border-slate-900/[0.08] dark:border-white/[0.1] hover:border-slate-900/20 dark:hover:border-white/20'
+                  }`}
+                >
+                  <span>{textSize}px</span>
+                  <ChevronDown className="w-3 h-3 opacity-60" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTextBold((v) => !v)}
+                  aria-pressed={textBold}
+                  className={`min-w-[32px] min-h-[34px] rounded-md text-xs font-bold shrink-0 ${
+                    textBold
                       ? 'bg-[#2563EB] dark:bg-[#3B82F6] text-white'
                       : 'hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
                   }`}
+                  aria-label="Toggle bold text"
+                  title="Bold"
                 >
-                  {preset.label}
+                  B
                 </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setTextBold((v) => !v)}
-                className={`min-w-[32px] min-h-[34px] rounded-md text-xs font-bold shrink-0 ${
-                  textBold
-                    ? 'bg-[#2563EB] dark:bg-[#3B82F6] text-white'
-                    : 'hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
-                }`}
-                aria-label="Toggle bold text"
-              >
-                B
-              </button>
-              <button
-                type="button"
-                onClick={() => setTextDraft(null)}
-                className="min-w-[32px] min-h-[34px] rounded-md flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-500/10 shrink-0"
-                aria-label="Cancel text"
-              >
-                <X className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => commitTextDraft()}
-                className="min-h-[34px] px-3 rounded-md bg-[#2563EB] dark:bg-[#3B82F6] text-white text-xs font-semibold whitespace-nowrap shrink-0"
-              >
-                Place
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setTextUnderline((v) => !v)}
+                  aria-pressed={textUnderline}
+                  className={`min-w-[32px] min-h-[34px] rounded-md inline-flex items-center justify-center shrink-0 ${
+                    textUnderline
+                      ? 'bg-[#2563EB] dark:bg-[#3B82F6] text-white'
+                      : 'hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
+                  }`}
+                  aria-label="Toggle underline text"
+                  title="Underline"
+                >
+                  <Underline className="w-4 h-4" strokeWidth={2.25} />
+                </button>
+
+                <div className="w-px h-5 bg-slate-900/[0.1] dark:bg-white/[0.1] mx-0.5 shrink-0" />
+
+                {/* Text colour swatch dot */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTextSizeOpen(false);
+                    setTextColorOpen((v) => !v);
+                  }}
+                  aria-label="Text color"
+                  title="Text color"
+                  className={`min-w-[34px] min-h-[34px] rounded-md flex items-center justify-center shrink-0 ${
+                    textColorOpen
+                      ? 'bg-[#2563EB]/12 dark:bg-[#3B82F6]/20'
+                      : 'hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <span
+                    className="w-5 h-5 rounded-full border border-slate-900/25 dark:border-white/35"
+                    style={{ backgroundColor: color }}
+                  />
+                </button>
+
+                {/* Alignment toggle (Left / Center / Right) */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTextAlign((prev) =>
+                      prev === 'left' ? 'center' : prev === 'center' ? 'right' : 'left'
+                    )
+                  }
+                  aria-label={`Text alignment: ${textAlign}`}
+                  title={`Align: ${textAlign} (tap to cycle)`}
+                  className="min-w-[34px] min-h-[34px] rounded-md flex items-center justify-center hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] shrink-0"
+                >
+                  {textAlign === 'center' ? (
+                    <AlignCenter className="w-4 h-4" />
+                  ) : textAlign === 'right' ? (
+                    <AlignRight className="w-4 h-4" />
+                  ) : (
+                    <AlignLeft className="w-4 h-4" />
+                  )}
+                </button>
+
+                {/* Background / highlight style toggle (A: plain / solid pill / translucent pill) */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTextBgStyle((prev) =>
+                      prev === 'none' ? 'solid' : prev === 'solid' ? 'translucent' : 'none'
+                    )
+                  }
+                  aria-label={`Text background style: ${textBgStyle}`}
+                  title={`Background style: ${textBgStyle === 'none' ? 'Plain' : textBgStyle === 'solid' ? 'Solid pill' : 'Translucent pill'}`}
+                  className="min-w-[34px] min-h-[34px] px-1.5 rounded-md flex items-center justify-center hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] shrink-0"
+                >
+                  <span
+                    className={`w-6 h-6 rounded text-xs font-bold flex items-center justify-center ${
+                      textBgStyle === 'none'
+                        ? 'border border-slate-900/20 dark:border-white/25'
+                        : ''
+                    }`}
+                    style={{
+                      backgroundColor:
+                        textBgStyle === 'solid'
+                          ? color
+                          : textBgStyle === 'translucent'
+                            ? `${color}55`
+                            : 'transparent',
+                      color:
+                        textBgStyle === 'solid'
+                          ? getContrastingTextColor(color)
+                          : textBgStyle === 'translucent'
+                            ? '#FFFFFF'
+                            : 'inherit',
+                    }}
+                  >
+                    A
+                  </span>
+                </button>
+
+                {/* Font selector dropdown (safe bundled/system fonts only) */}
+                <select
+                  aria-label="Text font"
+                  value={textFont}
+                  onChange={(e) => setTextFont(e.target.value as TextFontKey)}
+                  className="h-[34px] px-2 rounded-md bg-[#ECEEF2] dark:bg-[#1A1C20] text-xs font-medium border border-slate-900/[0.08] dark:border-white/[0.1] focus:outline-none shrink-0"
+                >
+                  {TEXT_FONT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                {/* 15° rotation / snap control */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const step = (15 * Math.PI) / 180;
+                    setTextDraft((prev) => {
+                      if (!prev) return null;
+                      const current = prev.rotation || 0;
+                      const snapped = Math.round(current / step) * step;
+                      const next = snapped + step >= Math.PI * 2 ? 0 : snapped + step;
+                      return { ...prev, rotation: next };
+                    });
+                  }}
+                  aria-label="Rotate text by 15 degrees"
+                  title="Rotate 15° step"
+                  className="min-h-[34px] px-2 rounded-md flex items-center gap-1 text-[11px] font-medium tabular-nums hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] shrink-0"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>
+                    {Math.round((((textDraft.rotation || 0) * 180) / Math.PI + 360) % 360)}°
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -10286,9 +11525,14 @@ export function DrawingPadModal({
                   {/* Contextual Text Format Section */}
                   {(tool === 'text' || textDraft !== null) && (
                     <section className="px-3 py-2.5 space-y-2">
-                      <p className="text-[11px] font-semibold text-slate-700 dark:text-[#D5DAE2]">
-                        Text format
-                      </p>
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] font-semibold text-slate-700 dark:text-[#D5DAE2]">
+                          Text format
+                        </p>
+                        <span className="text-[10px] font-semibold tabular-nums text-slate-500 dark:text-[#9AA1AE]">
+                          {textSize}px
+                        </span>
+                      </div>
                       <div className="flex items-center gap-1">
                         {FONT_SIZE_PRESETS.map((preset) => (
                           <button
@@ -10307,8 +11551,10 @@ export function DrawingPadModal({
                         <button
                           type="button"
                           onClick={() => setTextBold((v) => !v)}
+                          aria-pressed={textBold}
                           aria-label="Toggle bold text"
-                          className={`min-w-[34px] min-h-[30px] rounded-md text-[11px] font-bold transition-colors ${
+                          title="Bold"
+                          className={`min-w-[30px] min-h-[30px] rounded-md text-[11px] font-bold transition-colors ${
                             textBold
                               ? 'bg-[#2563EB] dark:bg-[#3B82F6] text-white'
                               : 'bg-[#ECEEF2] dark:bg-[#1A1C20] hover:opacity-90'
@@ -10316,7 +11562,31 @@ export function DrawingPadModal({
                         >
                           B
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setTextUnderline((v) => !v)}
+                          aria-pressed={textUnderline}
+                          aria-label="Toggle underline text"
+                          title="Underline"
+                          className={`min-w-[30px] min-h-[30px] rounded-md inline-flex items-center justify-center transition-colors ${
+                            textUnderline
+                              ? 'bg-[#2563EB] dark:bg-[#3B82F6] text-white'
+                              : 'bg-[#ECEEF2] dark:bg-[#1A1C20] hover:opacity-90'
+                          }`}
+                        >
+                          <Underline className="w-3.5 h-3.5" strokeWidth={2.25} />
+                        </button>
                       </div>
+                      <input
+                        type="range"
+                        min={14}
+                        max={140}
+                        step={1}
+                        value={textSize}
+                        onChange={(e) => setTextSize(Number(e.target.value))}
+                        aria-label="Custom text size"
+                        className="w-full accent-[#2563EB] dark:accent-[#3B82F6]"
+                      />
                     </section>
                   )}
 
@@ -10425,33 +11695,66 @@ export function DrawingPadModal({
             {subPopover === 'arrow' && renderArrowHeadRow(false)}
             {subPopover === 'color' && colorControlsContent(false, true)}
             {subPopover === 'text' && (
-              <div className="flex items-center gap-1">
-                {FONT_SIZE_PRESETS.map((preset) => (
+              <div className="space-y-2">
+                <div className="flex items-center gap-1">
+                  {FONT_SIZE_PRESETS.map((preset) => (
+                    <button
+                      key={`sub-txt-${preset.label}`}
+                      type="button"
+                      onClick={() => setTextSize(preset.size)}
+                      className={`flex-1 min-h-[30px] rounded-md text-xs font-semibold transition-colors ${
+                        textSize === preset.size
+                          ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] dark:text-white'
+                          : 'bg-[#ECEEF2] dark:bg-[#1A1C20] text-slate-700 dark:text-[#D5DAE2]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                   <button
-                    key={`sub-txt-${preset.label}`}
                     type="button"
-                    onClick={() => setTextSize(preset.size)}
-                    className={`flex-1 min-h-[30px] rounded-md text-xs font-semibold transition-colors ${
-                      textSize === preset.size
+                    onClick={() => setTextBold((v) => !v)}
+                    aria-pressed={textBold}
+                    aria-label="Toggle bold text"
+                    title="Bold"
+                    className={`min-w-[30px] min-h-[30px] rounded-md text-xs font-bold transition-colors ${
+                      textBold
                         ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] dark:text-white'
                         : 'bg-[#ECEEF2] dark:bg-[#1A1C20] text-slate-700 dark:text-[#D5DAE2]'
                     }`}
                   >
-                    {preset.label}
+                    B
                   </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setTextBold((v) => !v)}
-                  aria-label="Toggle bold text"
-                  className={`min-w-[34px] min-h-[30px] rounded-md text-xs font-bold transition-colors ${
-                    textBold
-                      ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] dark:text-white'
-                      : 'bg-[#ECEEF2] dark:bg-[#1A1C20] text-slate-700 dark:text-[#D5DAE2]'
-                  }`}
-                >
-                  B
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setTextUnderline((v) => !v)}
+                    aria-pressed={textUnderline}
+                    aria-label="Toggle underline text"
+                    title="Underline"
+                    className={`min-w-[30px] min-h-[30px] rounded-md inline-flex items-center justify-center transition-colors ${
+                      textUnderline
+                        ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] dark:text-white'
+                        : 'bg-[#ECEEF2] dark:bg-[#1A1C20] text-slate-700 dark:text-[#D5DAE2]'
+                    }`}
+                  >
+                    <Underline className="w-3.5 h-3.5" strokeWidth={2.25} />
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={14}
+                    max={140}
+                    step={1}
+                    value={textSize}
+                    onChange={(e) => setTextSize(Number(e.target.value))}
+                    aria-label="Custom text size"
+                    className="flex-1 accent-[#2563EB] dark:accent-[#3B82F6]"
+                  />
+                  <span className="text-[11px] font-semibold tabular-nums text-slate-600 dark:text-[#D5DAE2] w-9 text-right">
+                    {textSize}px
+                  </span>
+                </div>
               </div>
             )}
             {subPopover === 'snap' && paperControlsContent}
@@ -10625,35 +11928,115 @@ export function DrawingPadModal({
         </div>
       )}
 
-      {/* Discard Confirmation Dialog */}
-      {confirmDiscard && (
-        <div className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="w-full max-w-xs rounded-xl bg-white dark:bg-[#2B2F37] border border-slate-900/[0.12] dark:border-white/[0.12] p-5 space-y-4 shadow-2xl">
-            <div className="space-y-1">
-              <h2 className="text-base font-semibold">Discard drawing?</h2>
-              <p className="text-sm text-slate-500 dark:text-[#9AA1AE]">
-                Your unsaved sketch will be lost if you close now.
-              </p>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDiscard(false)}
-                className="min-h-[38px] px-4 rounded-lg text-sm font-medium bg-[#ECEEF2] dark:bg-[#1A1C20]"
-              >
-                Keep drawing
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[38px] px-4 rounded-lg text-sm font-semibold bg-red-600 text-white"
-              >
-                Discard
-              </button>
+      {/* Unapplied Edits Before Saving Dialog */}
+      {confirmSavePending && (() => {
+        const items = [
+          cropRect ? 'Unapplied crop' : null,
+          textDraft ? 'Unapplied text' : null,
+          pendingImage ? 'Unplaced image' : null,
+          dimensionDraft ? 'Unapplied measurement label' : null,
+          shapeLabelDraft ? 'Unapplied shape label' : null,
+        ].filter((v): v is string => Boolean(v));
+        return (
+          <div className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <div className="w-full max-w-xs rounded-xl bg-white dark:bg-[#2B2F37] border border-slate-900/[0.12] dark:border-white/[0.12] p-5 space-y-4 shadow-2xl">
+              <div className="space-y-1.5">
+                <h2 className="text-base font-semibold">Unapplied edits</h2>
+                <p className="text-xs text-slate-500 dark:text-[#9AA1AE]">
+                  You still have edits waiting to be applied before saving:
+                </p>
+                {items.length > 0 && (
+                  <ul className="pt-1 space-y-1 text-xs font-medium text-slate-700 dark:text-[#ECEEF2]">
+                    {items.map((item) => (
+                      <li key={item} className="flex items-center gap-1.5">
+                        <span className="text-slate-400" aria-hidden="true">•</span>
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleApplyAndSave()}
+                  className="w-full min-h-[38px] px-4 rounded-lg text-sm font-semibold bg-[#2563EB] dark:bg-[#3B82F6] text-white hover:opacity-95"
+                >
+                  Apply &amp; Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDiscardAndSave()}
+                  className="w-full min-h-[38px] px-4 rounded-lg text-sm font-medium bg-[#ECEEF2] dark:bg-[#1A1C20] hover:opacity-90"
+                >
+                  Discard &amp; Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmSavePending(false)}
+                  className="w-full min-h-[34px] px-4 rounded-lg text-xs font-medium text-slate-500 dark:text-[#9AA1AE] hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06]"
+                >
+                  Keep editing
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* Discard Confirmation Dialog */}
+      {confirmDiscard && (() => {
+        const items = [
+          cropRect ? 'Unapplied crop' : null,
+          textDraft ? 'Unapplied text' : null,
+          pendingImage ? 'Unplaced image' : null,
+          dimensionDraft ? 'Unapplied measurement label' : null,
+          shapeLabelDraft ? 'Unapplied shape label' : null,
+        ].filter((v): v is string => Boolean(v));
+        const hasPending = items.length > 0;
+        return (
+          <div className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <div className="w-full max-w-xs rounded-xl bg-white dark:bg-[#2B2F37] border border-slate-900/[0.12] dark:border-white/[0.12] p-5 space-y-4 shadow-2xl">
+              <div className="space-y-1.5">
+                <h2 className="text-base font-semibold">
+                  {hasPending ? 'Unapplied changes' : 'Discard drawing?'}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-[#9AA1AE]">
+                  {hasPending
+                    ? 'The following edits have not been applied yet. Use the green tick on the options bar to apply them, or discard and close.'
+                    : 'Your unsaved sketch will be lost if you close now.'}
+                </p>
+                {hasPending && (
+                  <ul className="pt-1 space-y-1 text-xs font-medium text-slate-700 dark:text-[#ECEEF2]">
+                    {items.map((item) => (
+                      <li key={item} className="flex items-center gap-1.5">
+                        <span className="text-slate-400" aria-hidden="true">•</span>
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDiscard(false)}
+                  className="min-h-[38px] px-4 rounded-lg text-sm font-medium bg-[#ECEEF2] dark:bg-[#1A1C20]"
+                >
+                  Keep editing
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[38px] px-4 rounded-lg text-sm font-semibold bg-red-600 text-white"
+                >
+                  {hasPending ? 'Discard & close' : 'Discard'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Clear Canvas Confirmation Dialog */}
       {confirmClear && (
@@ -10681,6 +12064,58 @@ export function DrawingPadModal({
                 className="min-h-[38px] px-4 rounded-lg text-sm font-semibold bg-red-600 text-white"
               >
                 Clear
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Save Over vs. Save as New Note Dialog (when editing an existing image note) */}
+      {saveChoiceOpen && initialImage && (
+        <div className="fixed inset-0 z-[85] bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="drawing-save-choice-title"
+            className="w-full max-w-xs rounded-xl bg-white dark:bg-[#2B2F37] border border-slate-900/[0.12] dark:border-white/[0.12] p-5 space-y-4 shadow-2xl"
+          >
+            <div className="space-y-1">
+              <h2 id="drawing-save-choice-title" className="text-base font-semibold">
+                Save edited image
+              </h2>
+              <p className="text-sm text-slate-500 dark:text-[#9AA1AE]">
+                Update the existing note or save a copy as a new note. The previous Drive file is kept.
+              </p>
+            </div>
+            {errorMsg && (
+              <p className="text-xs text-red-600 dark:text-red-400">{errorMsg}</p>
+            )}
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={Boolean(saveChoiceBusy)}
+                onClick={() => void handleSaveChoice('overwrite')}
+                className="min-h-[42px] w-full px-4 rounded-lg text-sm font-semibold bg-[#2563EB] dark:bg-[#3B82F6] text-white flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {saveChoiceBusy === 'overwrite' && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Save Over</span>
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(saveChoiceBusy)}
+                onClick={() => void handleSaveChoice('new')}
+                className="min-h-[42px] w-full px-4 rounded-lg text-sm font-semibold bg-[#ECEEF2] dark:bg-[#1A1C20] text-slate-800 dark:text-[#ECEEF2] flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {saveChoiceBusy === 'new' && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Save as New Note</span>
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(saveChoiceBusy)}
+                onClick={() => setSaveChoiceOpen(false)}
+                className="min-h-[38px] w-full px-4 rounded-lg text-sm font-medium text-slate-600 dark:text-[#9AA1AE] hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] disabled:opacity-50"
+              >
+                Cancel
               </button>
             </div>
           </div>

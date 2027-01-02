@@ -1,4 +1,4 @@
-import { Clock, FileText, Film, Music, Paperclip, RefreshCw } from 'lucide-react';
+import { Clock, FileText, Film, Music, Paperclip, PencilLine, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatBytes } from '../lib/constants';
 import { getDrivePreviewObjectUrl } from '../lib/drive';
@@ -10,6 +10,7 @@ interface AttachmentCardProps {
   driveConnected: boolean;
   uploadProgress?: number;
   onOpen: (attachment: NoteAttachment) => void;
+  onEdit?: (attachment: NoteAttachment) => void;
   onRetryQueue?: () => void;
   compact?: boolean;
 }
@@ -19,11 +20,13 @@ export function AttachmentCard({
   driveConnected,
   uploadProgress,
   onOpen,
+  onEdit,
   onRetryQueue,
   compact = false,
 }: AttachmentCardProps) {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [localMissing, setLocalMissing] = useState(false);
 
   const isVisual = attachment.kind === 'image';
 
@@ -34,6 +37,7 @@ export function AttachmentCard({
 
     async function loadPreview() {
       setFailed(false);
+      setLocalMissing(false);
       if (attachment.localQueueId) {
         const queued = await getQueuedMediaItem(attachment.localQueueId);
         if (queued && !cancelled) {
@@ -41,13 +45,22 @@ export function AttachmentCard({
           setPreviewUrl(localUrl);
           return;
         }
+        if (!queued && !attachment.driveFileId && !cancelled) {
+          setLocalMissing(true);
+        }
       }
-      if (attachment.driveFileId && driveConnected) {
+      if (attachment.driveFileId) {
         try {
-          const url = await getDrivePreviewObjectUrl(attachment.driveFileId);
+          const url = await getDrivePreviewObjectUrl(attachment.driveFileId, {
+            allowNetwork: driveConnected,
+            mimeType: attachment.mimeType,
+          });
           if (!cancelled) setPreviewUrl(url);
         } catch {
-          if (!cancelled) setFailed(true);
+          if (!cancelled) {
+            setPreviewUrl(null);
+            if (driveConnected) setFailed(true);
+          }
         }
       } else {
         setPreviewUrl(null);
@@ -61,8 +74,9 @@ export function AttachmentCard({
     };
   }, [isVisual, attachment.localQueueId, attachment.driveFileId, driveConnected]);
 
-  const statusText =
-    attachment.syncStatus === 'uploading'
+  const statusText = localMissing
+    ? 'Local copy missing (not uploaded)'
+    : attachment.syncStatus === 'uploading'
       ? `Uploading${typeof uploadProgress === 'number' ? ` ${uploadProgress}%` : '…'}`
       : attachment.syncStatus === 'queued'
         ? 'Queued offline'
@@ -73,41 +87,59 @@ export function AttachmentCard({
   if (isVisual) {
     return (
       <div className="space-y-1.5">
-        <button
-          type="button"
-          onClick={() => onOpen(attachment)}
-          className={`relative block overflow-hidden rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] text-left w-full ${
-            compact ? 'aspect-square' : 'max-h-[300px] min-h-[140px]'
-          }`}
-        >
-          {previewUrl && !failed ? (
-            <img
-              src={previewUrl}
-              alt={attachment.name}
-              referrerPolicy="no-referrer"
-              onError={() => setFailed(true)}
-              className={`w-full h-full ${compact ? 'object-cover' : 'max-h-[300px] object-cover'}`}
-            />
-          ) : (
-            <div className="w-full h-full min-h-[120px] flex flex-col items-center justify-center p-3 text-center gap-1.5">
-              <Paperclip className="w-5 h-5 text-[#203151]/50 dark:text-[#F4F0E8]/50" />
-              <span className="text-xs text-[#203151]/70 dark:text-[#F4F0E8]/70 line-clamp-2">
-                {driveConnected || attachment.localQueueId
-                  ? attachment.name
-                  : 'Connect Drive to view'}
-              </span>
-            </div>
-          )}
-
-          {typeof uploadProgress === 'number' && uploadProgress < 100 && (
-            <div className="absolute inset-x-0 bottom-0 h-1.5 bg-black/30">
-              <div
-                className="h-full bg-[#FFCB15] transition-all"
-                style={{ width: `${uploadProgress}%` }}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => onOpen(attachment)}
+            className={`relative block overflow-hidden rounded-xl bg-[#EFE9DC] dark:bg-[#2A2A2A] text-left w-full ${
+              compact ? 'aspect-square' : 'max-h-[300px] min-h-[140px]'
+            }`}
+          >
+            {previewUrl && !failed ? (
+              <img
+                src={previewUrl}
+                alt={attachment.name}
+                referrerPolicy="no-referrer"
+                onError={() => setFailed(true)}
+                className={`w-full h-full ${compact ? 'object-cover' : 'max-h-[300px] object-cover'}`}
               />
-            </div>
+            ) : (
+              <div className="w-full h-full min-h-[120px] flex flex-col items-center justify-center p-3 text-center gap-1.5">
+                <Paperclip className="w-5 h-5 text-[#203151]/50 dark:text-[#F4F0E8]/50" />
+                <span className="text-xs text-[#203151]/70 dark:text-[#F4F0E8]/70 line-clamp-2">
+                  {driveConnected || attachment.localQueueId
+                    ? attachment.name
+                    : 'Connect Drive to view'}
+                </span>
+              </div>
+            )}
+
+            {typeof uploadProgress === 'number' && uploadProgress < 100 && (
+              <div className="absolute inset-x-0 bottom-0 h-1.5 bg-black/30">
+                <div
+                  className="h-full bg-[#FFCB15] transition-all"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+            )}
+          </button>
+
+          {onEdit && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit(attachment);
+              }}
+              aria-label="Draw or edit image"
+              title="Draw / Edit"
+              className="absolute top-2 right-2 min-w-[34px] min-h-[34px] px-2 rounded-lg bg-[#121212]/70 hover:bg-[#121212]/85 text-[#F4F0E8] backdrop-blur-sm flex items-center justify-center gap-1 text-[11px] font-medium shadow-md transition-colors"
+            >
+              <PencilLine className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
+              {!compact && <span className="hidden sm:inline">Edit</span>}
+            </button>
           )}
-        </button>
+        </div>
 
         {statusText && (
           <div className="flex items-center justify-between gap-2 text-xs text-[#203151]/65 dark:text-[#F4F0E8]/65">
@@ -115,7 +147,7 @@ export function AttachmentCard({
               <Clock className="w-3.5 h-3.5" />
               {statusText}
             </span>
-            {onRetryQueue && attachment.syncStatus !== 'uploading' && (
+            {onRetryQueue && !localMissing && attachment.syncStatus !== 'uploading' && (
               <button
                 type="button"
                 onClick={onRetryQueue}

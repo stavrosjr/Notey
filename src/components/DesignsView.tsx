@@ -85,9 +85,12 @@ function DesignPreviewThumb({
         // Ignore IndexedDB errors and fall back to Drive preview
       }
 
-      if (driveConnected && meta.drivePreviewFileId) {
+      if (meta.drivePreviewFileId) {
         try {
-          const url = await getDrivePreviewObjectUrl(meta.drivePreviewFileId);
+          const url = await getDrivePreviewObjectUrl(meta.drivePreviewFileId, {
+            allowNetwork: driveConnected,
+            mimeType: 'image/png',
+          });
           if (active) setSrc(url);
           return;
         } catch {

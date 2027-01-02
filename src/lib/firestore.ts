@@ -152,6 +152,32 @@ function mapNotepad(snap: QueryDocumentSnapshot | { id: string; data: () => Reco
   };
 }
 
+function sanitizeAttachments(attachments: NoteAttachment[]): NoteAttachment[] {
+  return attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE).map((att) => {
+    const clean: NoteAttachment = {
+      id: att.id,
+      name: att.name,
+      mimeType: att.mimeType || 'application/octet-stream',
+      sizeBytes: typeof att.sizeBytes === 'number' && Number.isFinite(att.sizeBytes) ? att.sizeBytes : 0,
+      kind: att.kind,
+      syncStatus: att.syncStatus,
+    };
+    if (typeof att.driveFileId === 'string' && att.driveFileId.length > 0) {
+      clean.driveFileId = att.driveFileId;
+    }
+    if (typeof att.localQueueId === 'string' && att.localQueueId.length > 0) {
+      clean.localQueueId = att.localQueueId;
+    }
+    if (typeof att.width === 'number' && Number.isFinite(att.width) && att.width > 0) {
+      clean.width = att.width;
+    }
+    if (typeof att.height === 'number' && Number.isFinite(att.height) && att.height > 0) {
+      clean.height = att.height;
+    }
+    return clean;
+  });
+}
+
 function mapNote(snap: QueryDocumentSnapshot | { id: string; data: () => Record<string, unknown> }): NoteItem {
   const data = snap.data();
   const createdAt = tsToMs(data.createdAt);
@@ -720,7 +746,7 @@ export async function createNote(uid: string, input: BatchNoteInput): Promise<No
   const cleanText = input.text.slice(0, MAX_NOTE_TEXT_LEN);
   const cleanLinks = input.links.slice(0, MAX_LINKS_PER_NOTE);
   const cleanDeadLinks = (input.deadLinks || []).slice(0, MAX_LINKS_PER_NOTE);
-  const cleanAttachments = input.attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE);
+  const cleanAttachments = sanitizeAttachments(input.attachments);
   const cleanSectionId =
     input.sectionId && SAFE_ID_RE.test(input.sectionId) ? input.sectionId : undefined;
 
@@ -792,7 +818,7 @@ export async function createNotesBatch(uid: string, inputs: BatchNoteInput[]): P
         const cleanText = input.text.slice(0, MAX_NOTE_TEXT_LEN);
         const cleanLinks = input.links.slice(0, MAX_LINKS_PER_NOTE);
         const cleanDeadLinks = (input.deadLinks || []).slice(0, MAX_LINKS_PER_NOTE);
-        const cleanAttachments = input.attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE);
+        const cleanAttachments = sanitizeAttachments(input.attachments);
         const cleanSectionId =
           input.sectionId && SAFE_ID_RE.test(input.sectionId) ? input.sectionId : undefined;
 
@@ -866,7 +892,7 @@ export async function replaceNoteWithSplitLinks(
         const cleanText = input.text.slice(0, MAX_NOTE_TEXT_LEN);
         const cleanLinks = input.links.slice(0, MAX_LINKS_PER_NOTE);
         const cleanDeadLinks = (input.deadLinks || []).slice(0, MAX_LINKS_PER_NOTE);
-        const cleanAttachments = input.attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE);
+        const cleanAttachments = sanitizeAttachments(input.attachments);
         const cleanSectionId =
           input.sectionId && SAFE_ID_RE.test(input.sectionId) ? input.sectionId : undefined;
 
@@ -1155,6 +1181,16 @@ export async function updateNotesDeadLinksBatch(
   }
 }
 
+export async function getNoteById(uid: string, noteId: string): Promise<NoteItem | null> {
+  const path = `users/${uid}/privateNotes/${noteId}`;
+  try {
+    const snap = await getDoc(doc(db, path));
+    return snap.exists() ? mapNote(snap) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
 export async function updateNoteAttachments(
   uid: string,
   noteId: string,
@@ -1163,7 +1199,27 @@ export async function updateNoteAttachments(
   const path = `users/${uid}/privateNotes/${noteId}`;
   try {
     await updateDoc(doc(db, path), {
-      attachments: attachments.slice(0, MAX_ATTACHMENTS_PER_NOTE),
+      attachments: sanitizeAttachments(attachments),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateNoteRevisions(
+  uid: string,
+  noteId: string,
+  revisions: NoteRevision[]
+): Promise<void> {
+  const path = `users/${uid}/privateNotes/${noteId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      revisions: revisions.slice(-MAX_REVISIONS_PER_NOTE).map((entry) => ({
+        text: entry.text.slice(0, MAX_NOTE_TEXT_LEN),
+        savedAt: entry.savedAt,
+        kind: entry.kind === 'restore' ? 'restore' : 'edit',
+      })),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
