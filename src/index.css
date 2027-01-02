@@ -354,6 +354,11 @@
   font-style: italic;
 }
 
+.notey-wysiwyg .tiptap u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .notey-wysiwyg .tiptap s {
   text-decoration: line-through;
   opacity: 0.75;
@@ -364,6 +369,8 @@
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .dark .notey-wysiwyg .tiptap a {

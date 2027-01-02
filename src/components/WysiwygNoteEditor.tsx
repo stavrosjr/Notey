@@ -17,6 +17,7 @@ import {
   Maximize2,
   Quote,
   Strikethrough,
+  Underline,
   Unlink,
 } from 'lucide-react';
 import {
@@ -106,7 +107,6 @@ export const WysiwygNoteEditor = forwardRef<WysiwygNoteEditorHandle, WysiwygNote
     const editor = useEditor({
       extensions: [
         StarterKit.configure({
-          underline: false,
           heading: { levels: [1, 2, 3, 4] },
           link: {
             openOnClick: false,
@@ -115,6 +115,7 @@ export const WysiwygNoteEditor = forwardRef<WysiwygNoteEditorHandle, WysiwygNote
             HTMLAttributes: {
               rel: 'noopener noreferrer nofollow',
               target: '_blank',
+              draggable: 'false',
             },
             isAllowedUri: (url) => normalizeSafeLinkUrl(url) !== null,
           },
@@ -420,6 +421,7 @@ export const WysiwygNoteEditor = forwardRef<WysiwygNoteEditorHandle, WysiwygNote
 
     const boldActive = Boolean(editor?.isActive('bold'));
     const italicActive = Boolean(editor?.isActive('italic'));
+    const underlineActive = Boolean(editor?.isActive('underline'));
     const strikeActive = Boolean(editor?.isActive('strike'));
     const headingActive = Boolean(editor?.isActive('heading'));
     const bulletActive = Boolean(editor?.isActive('bulletList'));
@@ -508,6 +510,19 @@ export const WysiwygNoteEditor = forwardRef<WysiwygNoteEditorHandle, WysiwygNote
               className={btnClass(italicActive)}
             >
               <Italic className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              disabled={disabled}
+              onMouseDown={keepSelection}
+              onClick={() => editor?.chain().focus().toggleUnderline().run()}
+              aria-label="Underline"
+              aria-pressed={underlineActive}
+              title="Underline"
+              className={btnClass(underlineActive)}
+            >
+              <Underline className="w-4 h-4" />
             </button>
 
             <button

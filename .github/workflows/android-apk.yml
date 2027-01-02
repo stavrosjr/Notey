@@ -63,7 +63,7 @@ jobs:
           if [ -f "public/pwa-512x512.png" ]; then
             mkdir -p assets
             cp public/pwa-512x512.png assets/icon.png
-            npx --yes @capacitor/assets generate --android --iconBackgroundColor '#203151' --splashBackgroundColor '#203151'
+            npx --yes @capacitor/assets generate --android --iconBackgroundColor '#12211E' --splashBackgroundColor '#12211E'
           fi
 
       - name: Sync Capacitor Android

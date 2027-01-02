@@ -296,9 +296,9 @@ function NoteyShell() {
   });
   const [autoSplitLinks, setAutoSplitLinks] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem(AUTO_SPLIT_LINKS_STORAGE_KEY) !== '0';
+      return window.localStorage.getItem(AUTO_SPLIT_LINKS_STORAGE_KEY) === '1';
     } catch {
-      return true;
+      return false;
     }
   });
   const [openHoldingOnShare, setOpenHoldingOnShare] = useState<boolean>(() => {
@@ -1367,7 +1367,8 @@ function NoteyShell() {
       text: string,
       files: File[],
       source: NoteSource = 'composer',
-      sectionId?: string
+      sectionId?: string,
+      splitLinksOverride?: boolean
     ) => {
       if (!user || !settings) return;
       const cleanSectionId = sectionId && sectionId.trim().length > 0 ? sectionId : undefined;
@@ -1378,7 +1379,8 @@ function NoteyShell() {
       const limitedFiles = files.slice(0, MAX_ATTACHMENTS_PER_NOTE);
 
       // Mass link paste (2+ URLs, no attachments, no code block): split into standalone single-link messages
-      if (autoSplitLinks && limitedFiles.length === 0 && !hasCodeBlock(text)) {
+      const shouldSplitLinks = splitLinksOverride ?? autoSplitLinks;
+      if (shouldSplitLinks && limitedFiles.length === 0 && !hasCodeBlock(text)) {
         const allLinks = extractAllLinks(text);
         if (allLinks.length >= 2) {
           const remainder = stripLinksFromText(text);
@@ -4455,8 +4457,16 @@ function NoteyShell() {
                 ? undefined
                 : (section) => handlePromoteSection(activeNotepad, section)
             }
-            onSendNote={async (text, files, sectionId) => {
-              await sendNoteToPad(activeNotepad.id, text, files, 'composer', sectionId);
+            autoSplitLinks={autoSplitLinks}
+            onSendNote={async (text, files, sectionId, splitLinks) => {
+              await sendNoteToPad(
+                activeNotepad.id,
+                text,
+                files,
+                'composer',
+                sectionId,
+                splitLinks
+              );
             }}
             onSaveEditNote={async (noteId, text) => {
               const existingNote = notes.find((n) => n.id === noteId);

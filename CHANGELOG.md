@@ -1,5 +1,7 @@
 # Changelog
 
+- **0.23.1**: Updated the Notey logo across `icon.svg`, favicon, PWA icons, Apple touch icon, signed-out screen, Android launcher/adaptive/splash assets, and the Android APK build workflow background color (`#12211E`).
+- **0.23.0**: Added underline formatting (`<u>text</u>` with toolbar button and `Ctrl/Cmd+U` shortcut) across the WYSIWYG editor and rendered notes, flipped the auto-split multi-link pastes default to off with a per-message composer toggle, and made rendered/edited URLs drag-selectable and copyable without triggering link drags or accidental opens.
 - **0.22.0**: Added moving a standalone notepad into another notepad as section tabs (preserving existing sub-sections, warning on privacy mismatch, optional keep-colour toggle, and confirming before removing the empty original) plus promoting any section out into its own standalone notepad inheriting its details and parent privacy mode.
 - **0.21.0**: Expanded notepad colours to a 20-swatch curated palette plus custom `#RRGGBB` hex picker, and added optional per-notepad sections/tabs with an All view, optional accent colours, parent privacy inheritance, section management, and move/copy targeting.
 - **0.20.1**: Compacted the WYSIWYG toolbar by removing the Visual/Markdown toggle, replacing the duplicate code buttons with a single left-aligned `<>` popover (inline code + code-block languages), combining bullet and numbered lists into one popover while keeping Checklist separate, and making the composer Expand trigger icon-only.

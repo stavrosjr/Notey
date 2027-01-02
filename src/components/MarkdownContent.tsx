@@ -2,6 +2,7 @@ import { Check } from 'lucide-react';
 import { Fragment, useMemo, type ReactNode } from 'react';
 import {
   findLinkMatches,
+  guardLinkClickIfSelecting,
   isLinkFlaggedDead,
   tokenizeTextWithLinks,
   toSafeHref,
@@ -16,7 +17,7 @@ interface MarkdownContentProps {
 }
 
 const INLINE_TOKEN_PATTERN =
-  /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(\*\*(?!\s|\*)((?:[^*\n]|\*(?!\*))+)(?<!\s|\*)\*\*|(?<![\p{L}\p{N}_])__(?!\s|_)((?:[^_\n]|_(?!_))+)(?<!\s|_)__(?![\p{L}\p{N}_]))|(~~(?!\s)([^~\n]+)(?<!\s)~~)|(\*(?!\s)([^*\n]+)(?<!\s)\*|(?<![\p{L}\p{N}_])_(?!\s|_)((?:[^_\n]|(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}]))+)(?<!\s|_)_(?![\p{L}\p{N}_]))/u
+  /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(<u>((?:(?!<\/u>)[\s\S])+?)<\/u>)|(\*\*(?!\s|\*)((?:[^*\n]|\*(?!\*))+)(?<!\s|\*)\*\*|(?<![\p{L}\p{N}_])__(?!\s|_)((?:[^_\n]|_(?!_))+)(?<!\s|_)__(?![\p{L}\p{N}_]))|(~~(?!\s)([^~\n]+)(?<!\s)~~)|(\*(?!\s)([^*\n]+)(?<!\s)\*|(?<![\p{L}\p{N}_])_(?!\s|_)((?:[^_\n]|(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}]))+)(?<!\s|_)_(?![\p{L}\p{N}_]))/iu
     .source;
 
 const MAX_INLINE_DEPTH = 8;
@@ -32,7 +33,9 @@ function renderLinkifiedText(raw: string, keyPrefix: string, note?: NoteItem): R
           href={seg.href}
           target="_blank"
           rel="noopener noreferrer"
-          className={`underline underline-offset-2 break-all ${
+          draggable={false}
+          onClick={guardLinkClickIfSelecting}
+          className={`underline underline-offset-2 break-all select-text ${
             dead
               ? 'line-through text-[#9E473E]/75 dark:text-[#F7A49B]/75'
               : 'text-[#2E5A88] dark:text-[#8BB8E8]'
@@ -58,7 +61,7 @@ function renderInlineMarkdown(
   }
 
   const linkMatches = findLinkMatches(input);
-  const regex = new RegExp(INLINE_TOKEN_PATTERN, 'gu');
+  const regex = new RegExp(INLINE_TOKEN_PATTERN, 'giu');
   const nodes: ReactNode[] = [];
   let cursor = 0;
   let linkIdx = 0;
@@ -96,7 +99,9 @@ function renderInlineMarkdown(
           href={nextLink.href}
           target="_blank"
           rel="noopener noreferrer"
-          className={`underline underline-offset-2 break-all ${
+          draggable={false}
+          onClick={guardLinkClickIfSelecting}
+          className={`underline underline-offset-2 break-all select-text ${
             dead
               ? 'line-through text-[#9E473E]/75 dark:text-[#F7A49B]/75'
               : 'text-[#2E5A88] dark:text-[#8BB8E8]'
@@ -149,7 +154,9 @@ function renderInlineMarkdown(
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className={`underline underline-offset-2 break-words ${
+            draggable={false}
+            onClick={guardLinkClickIfSelecting}
+            className={`underline underline-offset-2 break-words select-text ${
               dead
                 ? 'line-through text-[#9E473E]/75 dark:text-[#F7A49B]/75'
                 : 'text-[#2E5A88] dark:text-[#8BB8E8]'
@@ -162,21 +169,28 @@ function renderInlineMarkdown(
         nodes.push(<Fragment key={key}>{match[2]}</Fragment>);
       }
     } else if (match[5]) {
-      const inner = match[6] ?? match[7] ?? '';
+      const inner = match[6] ?? '';
+      nodes.push(
+        <u key={key} className="underline underline-offset-2">
+          {renderInlineMarkdown(inner, key, note, depth + 1)}
+        </u>
+      );
+    } else if (match[7]) {
+      const inner = match[8] ?? match[9] ?? '';
       nodes.push(
         <strong key={key} className="font-semibold">
           {renderInlineMarkdown(inner, key, note, depth + 1)}
         </strong>
       );
-    } else if (match[8]) {
-      const inner = match[9] ?? '';
+    } else if (match[10]) {
+      const inner = match[11] ?? '';
       nodes.push(
         <del key={key} className="line-through opacity-75">
           {renderInlineMarkdown(inner, key, note, depth + 1)}
         </del>
       );
-    } else if (match[10]) {
-      const inner = match[11] ?? match[12] ?? '';
+    } else if (match[12]) {
+      const inner = match[13] ?? match[14] ?? '';
       nodes.push(
         <em key={key} className="italic">
           {renderInlineMarkdown(inner, key, note, depth + 1)}

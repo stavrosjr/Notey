@@ -11,6 +11,7 @@ import {
   Globe,
   History,
   Layers,
+  Link2,
   Link2Off,
   Lock,
   MoreVertical,
@@ -35,10 +36,13 @@ import {
 } from '../lib/constants';
 import {
   analyzeNotepadLinks,
+  extractAllLinks,
+  guardLinkClickIfSelecting,
   isLinkFlaggedDead,
   isStandaloneLinkNote,
   toSafeHref,
 } from '../lib/links';
+import { hasCodeBlock } from '../lib/markdown';
 import { getNotepadThemeStyle } from '../lib/notepadColors';
 import type {
   NoteAttachment,
@@ -96,7 +100,12 @@ interface NotepadStreamProps {
   onSaveSections: (nextSections: NotepadSection[], deletedSectionId?: string) => Promise<void>;
   onPromoteSection?: (section: NotepadSection) => Promise<void>;
   onLoadMore: () => void;
-  onSendNote: (text: string, files: File[], sectionId?: string) => Promise<void>;
+  onSendNote: (
+    text: string,
+    files: File[],
+    sectionId?: string,
+    splitLinks?: boolean
+  ) => Promise<void>;
   onSaveEditNote: (noteId: string, text: string) => Promise<void>;
   onRestoreNoteRevision: (note: NoteItem, revision: NoteRevision) => Promise<void>;
   onTogglePinNote: (note: NoteItem) => void;
@@ -119,6 +128,7 @@ interface NotepadStreamProps {
   migratingLinks?: boolean;
   biometricActive?: boolean;
   defaultLinkViewMode?: 'split' | 'daily';
+  autoSplitLinks?: boolean;
   backHandlerRef?: MutableRefObject<(() => boolean) | null>;
 }
 
@@ -180,10 +190,12 @@ export function NotepadStream({
   migratingLinks = false,
   biometricActive = false,
   defaultLinkViewMode = 'daily',
+  autoSplitLinks = false,
   backHandlerRef,
 }: NotepadStreamProps) {
   const [draftText, setDraftText] = useState('');
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
+  const [splitLinksOverride, setSplitLinksOverride] = useState<boolean | null>(null);
   const [sending, setSending] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -455,9 +467,10 @@ export function NotepadStream({
     if (trimmed.length > MAX_NOTE_TEXT_LEN) return;
     setSending(true);
     try {
-      await onSendNote(trimmed, stagedFiles, activeSection?.id);
+      await onSendNote(trimmed, stagedFiles, activeSection?.id, shouldSplitLinks);
       setDraftText('');
       setStagedFiles([]);
+      setSplitLinksOverride(null);
       composerClosePopoversRef.current?.();
       setComposerExpanded(false);
     } finally {
@@ -528,9 +541,10 @@ export function NotepadStream({
       if (richEditorMode === 'edit' && richEditorNoteId) {
         await onSaveEditNote(richEditorNoteId, text);
       } else {
-        await onSendNote(text, stagedFiles, activeSection?.id);
+        await onSendNote(text, stagedFiles, activeSection?.id, shouldSplitLinks);
         setDraftText('');
         setStagedFiles([]);
+        setSplitLinksOverride(null);
         setComposerExpanded(false);
       }
       setRichEditorOpen(false);
@@ -545,6 +559,11 @@ export function NotepadStream({
     PRIVACY_MODE_OPTIONS.find((opt) => opt.id === notepad.privacyMode) || PRIVACY_MODE_OPTIONS[0];
   const ActivePrivacyIcon = activePrivacyOption.Icon;
   const effectiveThemeColor = activeSection?.color || notepad.color;
+  const shouldSplitLinks = splitLinksOverride ?? autoSplitLinks;
+  const draftLinkCount = useMemo(() => {
+    if (stagedFiles.length > 0 || !draftText || hasCodeBlock(draftText)) return 0;
+    return extractAllLinks(draftText).length;
+  }, [draftText, stagedFiles.length]);
   const padThemeStyle = useMemo(
     () => getNotepadThemeStyle(effectiveThemeColor, notepad.isSystemHolding),
     [effectiveThemeColor, notepad.isSystemHolding]
@@ -1150,18 +1169,22 @@ export function NotepadStream({
 
                       {linkInfo.isLinkOnly && linkInfo.url && linkInfo.href ? (
                         <div className="space-y-1.5">
-                          <a
-                            href={linkInfo.href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={`block text-[15px] leading-relaxed underline underline-offset-2 break-all ${
-                              isDead
-                                ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
-                                : 'text-[#2E5A88] dark:text-[#8BB8E8]'
-                            }`}
-                          >
-                            {linkInfo.url}
-                          </a>
+                          <div className="text-[15px] leading-relaxed break-all select-text">
+                            <a
+                              href={linkInfo.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              draggable={false}
+                              onClick={guardLinkClickIfSelecting}
+                              className={`inline underline underline-offset-2 break-all select-text ${
+                                isDead
+                                  ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
+                                  : 'text-[#2E5A88] dark:text-[#8BB8E8]'
+                              }`}
+                            >
+                              {linkInfo.url}
+                            </a>
+                          </div>
                           {(isDead || isDup) && (
                             <div className="flex items-center gap-1.5 text-xs font-medium">
                               {isDead && (
@@ -1191,19 +1214,22 @@ export function NotepadStream({
                               {note.links.map((url) => {
                                 const dead = isLinkFlaggedDead(note, url);
                                 return (
-                                  <a
-                                    key={url}
-                                    href={/^https?:\/\//i.test(url) ? url : `https://${url}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className={`block text-sm underline underline-offset-2 break-all ${
-                                      dead
-                                        ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
-                                        : 'text-[#2E5A88] dark:text-[#8BB8E8]'
-                                    }`}
-                                  >
-                                    {url}
-                                  </a>
+                                  <div key={url} className="text-sm break-all select-text">
+                                    <a
+                                      href={/^https?:\/\//i.test(url) ? url : `https://${url}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      draggable={false}
+                                      onClick={guardLinkClickIfSelecting}
+                                      className={`inline underline underline-offset-2 break-all select-text ${
+                                        dead
+                                          ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
+                                          : 'text-[#2E5A88] dark:text-[#8BB8E8]'
+                                      }`}
+                                    >
+                                      {url}
+                                    </a>
+                                  </div>
                                 );
                               })}
                             </div>
@@ -1460,18 +1486,22 @@ export function NotepadStream({
                                           : ''
                                       } ${isDead ? 'opacity-65' : ''}`}
                                     >
-                                      <a
-                                        href={href}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className={`block text-[14px] leading-snug underline underline-offset-2 break-all ${
-                                          isDead
-                                            ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
-                                            : 'text-[#2E5A88] dark:text-[#8BB8E8]'
-                                        }`}
-                                      >
-                                        {url}
-                                      </a>
+                                      <div className="text-[14px] leading-snug break-all select-text">
+                                        <a
+                                          href={href}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          draggable={false}
+                                          onClick={guardLinkClickIfSelecting}
+                                          className={`inline underline underline-offset-2 break-all select-text ${
+                                            isDead
+                                              ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
+                                              : 'text-[#2E5A88] dark:text-[#8BB8E8]'
+                                          }`}
+                                        >
+                                          {url}
+                                        </a>
+                                      </div>
                                       {(() => {
                                         const itemSection =
                                           !activeSection && note.sectionId
@@ -1579,19 +1609,22 @@ export function NotepadStream({
                                           const safeHref = toSafeHref(url);
                                           if (!safeHref) return null;
                                           return (
-                                            <a
-                                              key={url}
-                                              href={safeHref}
-                                              target="_blank"
-                                              rel="noopener noreferrer"
-                                              className={`block text-sm underline underline-offset-2 break-all ${
-                                                dead
-                                                  ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
-                                                  : 'text-[#2E5A88] dark:text-[#8BB8E8]'
-                                              }`}
-                                            >
-                                              {url}
-                                            </a>
+                                            <div key={url} className="text-sm break-all select-text">
+                                              <a
+                                                href={safeHref}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                draggable={false}
+                                                onClick={guardLinkClickIfSelecting}
+                                                className={`inline underline underline-offset-2 break-all select-text ${
+                                                  dead
+                                                    ? 'line-through text-[#9E473E] dark:text-[#F7A49B]'
+                                                    : 'text-[#2E5A88] dark:text-[#8BB8E8]'
+                                                }`}
+                                              >
+                                                {url}
+                                              </a>
+                                            </div>
                                           );
                                         })}
                                       </div>
@@ -1885,6 +1918,32 @@ export function NotepadStream({
                 </Suspense>
               )}
 
+              {!composerExpanded && draftLinkCount >= 2 && (
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={shouldSplitLinks}
+                    onClick={() => setSplitLinksOverride(!shouldSplitLinks)}
+                    className={`h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      shouldSplitLinks
+                        ? 'bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]'
+                        : 'bg-[var(--pad-control-bg)] text-[#203151]/80 dark:text-[#F4F0E8]/80 hover:bg-[var(--pad-pill-bg)]'
+                    }`}
+                  >
+                    <Link2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {shouldSplitLinks
+                        ? `Splitting ${draftLinkCount} links`
+                        : `Split ${draftLinkCount} links`}
+                    </span>
+                  </button>
+                  <span className="text-[11px] text-[#203151]/50 dark:text-[#F4F0E8]/50 truncate">
+                    {shouldSplitLinks ? 'Separate messages' : 'Single message'}
+                  </span>
+                </div>
+              )}
+
               <div className="flex items-end gap-1.5 sm:gap-2 min-w-0">
                 <input
                   ref={fileInputRef}
@@ -1935,17 +1994,38 @@ export function NotepadStream({
                   )}
                 </button>
                 {composerExpanded ? (
-                  <div className="flex-1 min-w-0 flex items-center px-1 text-xs tabular-nums">
+                  <div className="flex-1 min-w-0 flex items-center justify-between gap-2 px-1 text-xs tabular-nums">
                     <span
-                      className={
+                      className={`truncate ${
                         draftText.length > MAX_NOTE_TEXT_LEN
                           ? 'font-medium text-[#9E473E] dark:text-[#F7A49B]'
                           : 'text-[#203151]/55 dark:text-[#F4F0E8]/55'
-                      }
+                      }`}
                     >
                       {draftText.length} / {MAX_NOTE_TEXT_LEN}
                       {draftText.length > MAX_NOTE_TEXT_LEN ? ' · Too long' : ''}
                     </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={shouldSplitLinks}
+                      onClick={() => setSplitLinksOverride(!shouldSplitLinks)}
+                      title={
+                        shouldSplitLinks
+                          ? 'URLs will be sent as separate messages'
+                          : 'URLs will stay inside this message'
+                      }
+                      className={`h-7 px-2 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+                        shouldSplitLinks
+                          ? 'bg-[var(--pad-accent-btn)] text-[var(--pad-accent-btn-fg)]'
+                          : 'bg-[var(--pad-control-bg)] text-[#203151]/75 dark:text-[#F4F0E8]/75 hover:bg-[var(--pad-pill-bg)]'
+                      }`}
+                    >
+                      <Link2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {draftLinkCount >= 2 ? `Split ${draftLinkCount}` : 'Split links'}
+                      </span>
+                    </button>
                   </div>
                 ) : (
                   <textarea

@@ -99,6 +99,21 @@ export function toSafeHref(raw: string): string | null {
 }
 
 /**
+ * Prevents anchor navigation when the user just dragged to highlight/copy text inside the link.
+ */
+export function guardLinkClickIfSelecting(e: {
+  currentTarget: Node;
+  preventDefault: () => void;
+}): void {
+  if (typeof window === 'undefined' || !window.getSelection) return;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.toString().length === 0) return;
+  if (sel.containsNode(e.currentTarget, true)) {
+    e.preventDefault();
+  }
+}
+
+/**
  * Canonical deduplication key for comparing links regardless of scheme, www prefix,
  * case in hostname, trailing slash, or empty hash fragment.
  */

@@ -12,13 +12,11 @@ export function SignedOutScreen({ onSignIn, isSigningIn, notice }: SignedOutScre
       <div className="w-full max-w-lg my-auto">
         <div className="rounded-3xl bg-[#FFFDF9] dark:bg-[#1E1E1E] border border-[#203151]/10 dark:border-white/10 p-6 sm:p-10 shadow-sm">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-[#203151] dark:bg-[#333333] flex items-center justify-center shrink-0">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="4" y="3" width="16" height="18" rx="3" stroke="#FFFDF9" strokeWidth="2" />
-                <path d="M8 8h8M8 12h6" stroke="#FFFDF9" strokeWidth="2" strokeLinecap="round" />
-                <circle cx="15.5" cy="16.5" r="2.5" fill="#FFCB15" />
-              </svg>
-            </div>
+            <img
+              src="/icon.svg"
+              alt="Notey"
+              className="w-12 h-12 rounded-2xl shrink-0"
+            />
             <div>
               <h1 className="text-2xl font-semibold tracking-tight leading-none">Notey</h1>
               <p className="mt-1 text-sm text-[#203151]/65 dark:text-[#F4F0E8]/65">
